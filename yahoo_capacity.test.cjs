@@ -2,32 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const sales = require('./normal_sales');
 
-const now = Date.parse('2026-12-01T00:00:00Z');
-const stamp = new Date(now).toISOString();
-function fixture(shopsPrice) {
-  const items = ['D100', 'D101', 'D102', 'D103'].map((code, i) => ({
-    id: code, productId: 'product' + i, title: code, code, platform: 'yahoo_flea',
-    url: i ? 'https://paypayfleamarket.yahoo.co.jp/item/z' + i : '',
-    listedAt: '2026-10-01T00:00:00Z', dueAt: '2026-10-12T00:00:00Z',
-    round: 0, previousKind: null, historyRef: 'catalog'
-  }));
-  const file = { format:'ry-normal-v1', type:'instruction', receiptId:'20261201_1000',
-    code:items[0].code, assignee:'A', issuedAt:stamp,
-    source:{sha256:'a'.repeat(64), createdTime:stamp, modifiedTime:stamp, fileName:'product_data_test.csv'},
-    comments:{start:'start', eve:'eve'}, items };
-  let events = [];
-  const add = event => { events = sales.append(file, events, event, now); };
-  const state = () => sales.replay(file, events);
-  add({op:'csv', fileName:file.source.fileName, fileModifiedAt:stamp, sha256:file.source.sha256,
-    latestConfirmed:true, catalog:items.map(i=>({shopItemId:i.productId, code:i.code, title:i.title, price:shopsPrice, stock:1}))});
-  add({op:'inspect', itemId:'D100', flowVersion:17, saleState:'missing', identityConfirmed:true, conflict:false, duplicateChecked:true});
-  for (const [index, item] of items.entries()) {
-    if (!index) continue;
-    add({op:'capture', itemId:item.id, capture:{format:'ry132-capture-v1', code:item.code, platform:item.platform,
-      url:item.url, state:'selling', price:6000, likes:index===3?1:0, listedAt:'2026-09-0'+(4-index)+'T00:00:00Z', capturedAt:stamp}});
-  }
-  return {state, add, file, get events(){return events;}};
-}
+const {fixture,now}=require('./yahoo_capacity_fixture.cjs');
 
 test('上限スキップを未出品として保存し、訂正できる', () => {
   const f=fixture(10499);
@@ -56,4 +31,55 @@ test('1万円ちょうどは古い順に提示し、停止1件の記録後も新
   assert.equal(f.state().items[0].stage,'list');
   f.add({op:'execute',flowVersion:17,itemId:incoming.id,price:10000,confirmed:true,url:'https://paypayfleamarket.yahoo.co.jp/item/z999'});
   assert.equal(f.state().items[0].lastCompleted.kind,'list');
+});
+
+test('Shops 14,999円はスキップ、15,000円はYahoo予定額14,500円でも枠を空ける',()=>{
+ for(const [amount,allow] of [[14999,false],[15000,true],[16000,true]]){
+  const f=fixture(amount),j=f.state().items[0];
+  assert.equal(sales.yahooCapacityPrice(f.state(),j,now),amount);
+  const skip=()=>f.add({op:'capacity_skip',flowVersion:29,itemId:j.id,confirmed:true});
+  if(allow)assert.throws(skip,/15,000/);else{skip();assert.match(f.state().items[0].reason,/Shopsセール前価格 14,999円/);}
+ }
+});
+
+test('登録済みタイムセール中12,000円でもセール前15,000円で判定する',()=>{
+ const f=fixture(12000,{productId:'2JPWT9dD7ZsA2zawcoS66U'}),j=f.state().items[0];
+ assert.equal(f.state().csv.catalog[0].price,12000);
+ assert.equal(sales.yahooCapacityPrice(f.state(),j,now),15000);
+ assert.throws(()=>f.add({op:'capacity_skip',flowVersion:29,itemId:j.id,confirmed:true}));
+ f.add({op:'capacity_delete',flowVersion:29,itemId:'D102',incomingId:j.id,url:f.state().items[2].url,confirmed:true});
+ assert.equal(f.state().items[2].capacityRemoval,'deleted');
+});
+
+test('A/B/OWNERで削除または公開停止を1件だけ記録し、取消と出品完了まで保存する',()=>{
+ for(const assignee of ['A','B','OWNER'])for(const op of ['capacity_delete','capacity_pause']){
+  const f=fixture(15000,{assignee}),j=f.state().items[0],source=f.state().items[2].url;
+  const candidates=sales.yahooCapacityCandidates(f.state(),j);
+  assert.deepEqual(candidates.map(x=>x.item.id),['D102','D101']);
+  assert.throws(()=>f.add({op,flowVersion:29,itemId:'D103',incomingId:j.id,url:f.state().items[3].url,confirmed:true}));
+  f.add({op,flowVersion:29,itemId:'D102',incomingId:j.id,url:source,confirmed:true});
+  let after=f.state().items[2];
+  assert.equal(after.stage,'unlisted');assert.equal(after.capacitySourceUrl,source);
+  assert.equal(after.url,op==='capacity_delete'?'':source);
+  assert.match(after.reason,op==='capacity_delete'?/削除済み/:/公開停止済み/);
+  assert.throws(()=>f.add({op,flowVersion:29,itemId:'D101',incomingId:j.id,url:f.state().items[1].url,confirmed:true}));
+  const json=JSON.parse(JSON.stringify(sales.result(f.file,f.events,now)));
+  assert.deepEqual(sales.replay(f.file,json.events),f.state());
+  f.add({op:'correct_status',itemId:'D102',targetEventId:f.state().statusRecords.at(-1).eventId,confirmed:true});
+  assert.equal(f.state().items[2].url,source);assert.equal(f.state().items[2].stage,'wait');
+  f.add({op,flowVersion:29,itemId:'D102',incomingId:j.id,url:source,confirmed:true});
+  f.add({op:'execute',flowVersion:25,itemId:j.id,price:j.target,confirmed:true,url:'https://paypayfleamarket.yahoo.co.jp/item/z999'});
+  assert.equal(f.state().items[0].lastCompleted.kind,'list');
+ }
+});
+
+test('Shops価格不明・古いCSV・管理番号不一致は候補削除へ進めない',()=>{
+ const f=fixture(15000),j=f.state().items[0];
+ for(const mode of ['price','day','code']){
+  const state=structuredClone(f.state());
+  if(mode==='price')state.csv.catalog[0].price=null;
+  if(mode==='day')state.csv.at='2026-11-30T00:00:00Z';
+  if(mode==='code')state.csv.catalog[0].code='D900';
+  assert.throws(()=>sales.yahooCapacityPrice(state,j,now));
+ }
 });
