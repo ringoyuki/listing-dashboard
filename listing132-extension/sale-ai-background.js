@@ -17,7 +17,7 @@ async function handle(m,sender){
   const all=await chrome.storage.session.get(null),job=Object.entries(all).filter(([k])=>k.startsWith(PENDING)).map(([,v])=>v).find(v=>v.tabId===sender.tab.id&&v.nonce===m.nonce&&Date.now()-v.at<300000);if(!job)throw Error('NO_PENDING_REQUEST');
   if(m.type==='RY132_SALE_RELAY_GET')return {ok:true,context:job.context,requestId:job.key};
   const r=m.result;let safe={ok:false,source:'fallback',reason:'通常文を使用します（APIを利用できません）'};
-  try{if(r?.ok&&r.source==='api'&&r.requestId===job.key){const text=RY132SaleAI.compose(job.context,r.quotes);safe={ok:true,source:'api',text,quotes:r.quotes,requestId:job.key,model:String(r.model||'gpt-4o-mini'),generatedAt:String(r.generatedAt||'')};}}catch{/* Invalid output falls back without a second request. */}
+  try{if(r?.ok&&r.source==='api'&&r.requestId===job.key){const text=RY132SaleAI.compose(job.context,r.highlight);safe={ok:true,source:'api',text,highlight:r.highlight,requestId:job.key,model:String(r.model||''),generatedAt:String(r.generatedAt||'')};}}catch{/* Invalid output falls back without a second request. */}
   await chrome.storage.local.set({[RESULT+job.key]:safe});await chrome.storage.session.remove(PENDING+job.key);await chrome.tabs.remove(sender.tab.id);return {ok:true};
  }
  throw Error('UNKNOWN_MESSAGE');
