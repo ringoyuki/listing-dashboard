@@ -1,0 +1,1 @@
+globalThis.RY132SaleAIConfig={enabled:true,endpoint:'https://script.google.com/macros/s/AKfycbxqUtpJ7odWaa-CroUWHC2jr9W_A4vbYjywfCT_EGdzDZeMMg_3baZ7yefRaWocO1xm/exec',release:'20261130-sale-ai-owner'};
