@@ -43,6 +43,7 @@ function history(c,context){
 }
 function proposal(c,context,now=Date.now()){
  const h=history(c,context);if(h.blocked)return h;
+ if(day(Date.parse(c.checkedAt))!==day(now))return {...h,blocked:'以前の候補です。現在の価格・販売状態を通常作業で確認してください'};
  const cat=context?.catalog?.filter(x=>x.code===c.code&&x.shopItemId===c.shopProductId)||[];
  if(cat.length!==1)return {...h,blocked:'最新Shops CSVで同一商品を確認してください'};
  if(!(cat[0].stock>0))return {...h,blocked:'Shops在庫0・不明です。他販路を確認してください'};

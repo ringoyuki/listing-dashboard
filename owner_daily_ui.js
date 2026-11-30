@@ -10,7 +10,9 @@ function save(next){if(localStorage.getItem(D.KEY)!==raw)throw Error('別画面�
 function button(text,fn,parent,disabled=false){const b=el('button',text,parent);b.disabled=disabled;b.onclick=async()=>{try{await fn(b);}catch(e){status.textContent=e.message;status.style.color='#ffb4b4';}};return b;}
 function link(text,url,p){const a=el('a',text,p);a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.className='daily-link';return a;}
 function copy(text,label,p,disabled){return button(label,async b=>{await navigator.clipboard.writeText(text);const old=b.textContent;b.textContent='✓ コピーしました';b.classList.remove('daily-flash');void b.offsetWidth;b.classList.add('daily-flash');status.textContent='コピーしました。商品の価格変更・投稿は商品ページで行ってください。';setTimeout(()=>{if(b.isConnected)b.textContent=old;},1100);},p,disabled);}
-function getContext(){return window.RY132OwnerWork?.context()||{records:[],catalog:[]};}
+let sharedCatalog=null,sharedDay=null,sharedRevision=null;
+async function refreshCatalog(){try{const r=await SharedShopsCsv.read();if(!r||OwnerDaily.day(Date.parse(r.importedAt))!==OwnerDaily.day(Date.now())){sharedCatalog=null;sharedDay=null;return;}if(r.revision!==sharedRevision){sharedCatalog=SingleWork.csv(SingleWork.empty(),r.text,r.name,Date.now()).catalog;sharedRevision=r.revision;}sharedDay=OwnerDaily.day(Date.parse(r.importedAt));}catch{sharedCatalog=null;sharedDay=null;}}
+function getContext(){const c=window.RY132OwnerWork?.context()||{records:[],catalog:[]};return sharedCatalog?{...c,catalog:sharedCatalog,csvDay:sharedDay}:c;}
 function rows(){return state.batches.flatMap(b=>b.visibleIds.map(id=>({c:b.feed.items.find(c=>c.listingId===id),date:b.date,source:b.feed.sourceUrl})));}
 function toggle(){opened=!opened;section.hidden=!opened;document.getElementById('nav').hidden=opened;document.querySelector('.layout').hidden=opened;document.querySelector('footer').hidden=opened;updateButton();if(opened)render();}
 function updateButton(){const tools=document.getElementById('tools');if(!tools)return;let b=document.getElementById('daily-open');if(!b){b=button('',toggle,tools);b.id='daily-open';b.style.cssText='background:#75511c;border-color:#f2c879;font-weight:bold';}const count=rows().filter(r=>r.date===D.day(Date.now())).length;b.textContent=opened?'通常作業へ戻る':'今日の3件'+(count?'（'+count+'件）':'');b.setAttribute('aria-expanded',String(opened));}
@@ -18,6 +20,7 @@ function mount(){updateButton();section.hidden=!opened;if(opened){document.getEl
 function render(){
  section.replaceChildren();el('h2','今日の3件｜オーナー専用',section);el('p','Shopsで在庫を確認 → 商品ページで価格変更 → コメント投稿',section);section.append(status);status.textContent='';
  const all=rows(),today=D.day(Date.now()),todays=all.filter(r=>r.date===today),past=all.filter(r=>r.date!==today);
+ if(!active)active=todays[0]||null;
  if(!todays.length)el('p','本日の新しい候補はまだありません。',section);
  const cards=el('div','',section);cards.className='daily-tabs';
  for(const r of todays)button(r.c.code+' '+r.c.title,()=>{active=r;render();},cards).setAttribute('aria-pressed',String(active?.date===r.date&&active.c.listingId===r.c.listingId));
@@ -50,12 +53,13 @@ function card(r){
  const controls=el('div','',box);controls.className='daily-actions';
  copy(String(d.price),'金額 '+d.price.toLocaleString()+'円をコピー',controls,false);
  copy(text,'セールコメントをコピー',controls,false);
+ for(const field of [amount,end])field.addEventListener('input',()=>{for(const b of controls.querySelectorAll('button'))b.disabled=true;status.textContent='金額・期限を保存すると、コピーする文面も更新されます。';});
  const preview=el('details','',box);el('summary','コメントを見る',preview);el('pre',text,preview).style.cssText='white-space:pre-wrap;font:inherit;overflow-wrap:anywhere';
  el('p','実施前に、現在価格・過去のセール回数・商談の有無を商品ページと通常作業で確認してください。コメントは上の価格へ変更した後に投稿します。',box).className='daily-note';
  el('small','コピーは実施記録になりません。終了後の作業を連動させるため、実施したら通常作業へ記録してください。未登録の商品はオーナー用入口から追加できます。',box);
 }
-const style=el('style','',document.head);style.textContent='#owner-daily h2{margin:0;font-size:23px}#owner-daily h3{margin:12px 0}#owner-daily .daily-tabs{display:flex;gap:8px;flex-wrap:wrap}#owner-daily .daily-tabs button{flex:1;min-width:170px;text-align:left;background:#30445b}#owner-daily .daily-tabs button[aria-pressed=true]{border:2px solid #f2c879}#owner-daily .daily-card{border-top:1px solid #526174;margin-top:14px;padding-top:8px}#owner-daily .daily-link{display:inline-block;padding:9px 13px;margin:6px 8px 6px 0;background:#123b2c;color:#fff;border:1px solid #648b75;border-radius:6px;text-decoration:none}#owner-daily .daily-fields{display:flex;flex-wrap:wrap;align-items:end;gap:8px}#owner-daily input{display:block;box-sizing:border-box;width:190px;background:#fff;color:#111}#owner-daily .daily-note{color:#ffd48c;font-size:14px}#owner-daily .daily-actions button{display:inline-block;background:#21844c}#owner-daily details{margin:10px 0}#owner-daily .daily-flash{animation:daily-copy .5s ease-out}@keyframes daily-copy{0%{box-shadow:0 0 0 4px #b9f6c9;background:#55bc7d}100%{box-shadow:0 0 0 0 transparent}}';
+const style=el('style','',document.head);style.textContent='.layout[hidden]{display:none!important}#owner-daily h2{margin:0;font-size:23px}#owner-daily h3{margin:12px 0}#owner-daily .daily-tabs{display:flex;gap:8px;flex-wrap:wrap}#owner-daily .daily-tabs button{flex:1;min-width:170px;text-align:left;background:#30445b}#owner-daily .daily-tabs button[aria-pressed=true]{border:2px solid #f2c879}#owner-daily .daily-card{border-top:1px solid #526174;margin-top:14px;padding-top:8px}#owner-daily .daily-link{display:inline-block;padding:9px 13px;margin:6px 8px 6px 0;background:#123b2c;color:#fff;border:1px solid #648b75;border-radius:6px;text-decoration:none}#owner-daily .daily-fields{display:flex;flex-wrap:wrap;align-items:end;gap:8px}#owner-daily input{display:block;box-sizing:border-box;width:190px;background:#fff;color:#111}#owner-daily .daily-note{color:#ffd48c;font-size:14px}#owner-daily .daily-actions button{display:inline-block;background:#21844c}#owner-daily details{margin:10px 0}#owner-daily .daily-flash{animation:daily-copy .5s ease-out}@keyframes daily-copy{0%{box-shadow:0 0 0 4px #b9f6c9;background:#55bc7d}100%{box-shadow:0 0 0 0 transparent}}';
 window.addEventListener('ry132-owner-work-rendered',()=>{mount();if(opened)render();});
 window.addEventListener('storage',e=>{if(e.key===D.KEY){raw=localStorage.getItem(D.KEY);try{state=raw?JSON.parse(raw):D.empty();active=null;render();}catch{status.textContent='候補データを再読み込みしてください';}}});
-updateButton();render();
+await refreshCatalog();window.addEventListener('shared-csv-updated',async()=>{await refreshCatalog();if(opened)render();});window.addEventListener('focus',async()=>{await refreshCatalog();if(opened)render();});updateButton();render();
 })();
