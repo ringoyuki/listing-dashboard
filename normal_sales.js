@@ -20,26 +20,37 @@ function fresh(s,at){ok(s.csv&&date(Date.parse(s.csv.at))===date(at)&&s.csv.late
 
 // Confirmed by owner + current Shops CSV. Never infer identity from similar names or a reused ID.
 const IDENTITY_FIX={key:'20261201-D239',productId:'2JMiAeM8xXSiX2EWWSZVyT',fromCode:'D23977_851',toCode:'D239_851',fromTitle:'JOSTENS Lustrium 2015年 ハスキー犬 カレッジリング 11号 メンズ レディース ユニセックス グリーンストーン ピンキーリング',toTitle:'深緑オーバル 1983年 JOSTENS LTM ジャスティンズ クラスリング 17.2号 雄羊彫刻 シルバートーン スクールリング'};
-function identityCorrection(s){
- const f=IDENTITY_FIX,rows=s.csv?.catalog.filter(c=>c.shopItemId===f.productId)||[];
- if(!s.csv?.latestConfirmed||rows.length!==1||rows[0].code!==f.toCode||rows[0].title!==f.toTitle)return null;
- const items=s.items.filter(j=>j.productId===f.productId);
- if(!items.some(j=>j.code===f.fromCode)||items.some(j=>!((j.code===f.fromCode&&j.title===f.fromTitle)||(j.code===f.toCode&&j.title===f.toTitle))))return null;
- return {op:'identity_correct',itemId:items.find(j=>j.code===f.fromCode).id,confirmed:true};
+const IDENTITY_FIXES=[IDENTITY_FIX,{"key":"20261202-D196","productId":"2JVvREZ9Fz7X3tNUBSKaS4","fromCode":"D19614_831","toCode":"D196_841","fromTitle":"掌の小宇宙 USヴィンテージ 1960年代 スターリングシルバー アートガラスリング 幻想ブルー 約14.5号","toTitle":"掌の小宇宙 USヴィンテージ 1960年代 スターリングシルバー アートガラスリング 幻想ブルー 約14.5号","rakumaUrl":"https://item.fril.jp/43c58d524aab09e051b005b83bc71672"}];
+function identityCorrection(s,productId){
+ for(const f of IDENTITY_FIXES){
+  if(productId&&f.productId!==productId)continue;
+  const rows=s.csv?.catalog.filter(c=>c.shopItemId===f.productId)||[];
+  if(!s.csv?.latestConfirmed||rows.length!==1||rows[0].code!==f.toCode||rows[0].title!==f.toTitle)continue;
+  if(f.rakumaUrl&&(rows[0].descriptionCodes?.some(c=>c!==f.toCode)||s.csv.catalog.filter(c=>c.code===f.toCode).length!==1))continue;
+  const items=s.items.filter(j=>j.productId===f.productId&&!j.identityRetired);
+  if(items.some(j=>!((j.code===f.fromCode&&j.title===f.fromTitle)||(j.code===f.toCode&&j.title===f.toTitle))))continue;
+  const target=items.find(j=>j.code===f.fromCode)||items.find(j=>f.rakumaUrl&&j.platform==='rakuma'&&j.url!==f.rakumaUrl&&j.identityCorrection?.key!==f.key);
+  if(target)return {op:'identity_correct',itemId:target.id,confirmed:true};
+ }
+ return null;
 }
 function correctIdentity(s,e){
- ok(e.confirmed===true&&identityCorrection(s)?.itemId===e.itemId,'確認済みの商品対応と最新CSVが一致しません');
- const f=IDENTITY_FIX,fix=j=>{
-  if(j?.productId!==f.productId)return;
-  if(j.code===f.fromCode&&j.title===f.fromTitle){
-   j.code=f.toCode;j.title=f.toTitle;j.identityCorrection={key:f.key,fromCode:f.fromCode,fromTitle:f.fromTitle,at:e.at,eventId:e.id};
+ const item=s.items.find(j=>j.id===e.itemId),f=IDENTITY_FIXES.find(f=>f.productId===item?.productId);
+ ok(f&&e.confirmed===true&&identityCorrection(s,f.productId)?.itemId===e.itemId,'確認済みの商品対応と最新CSVが一致しません');
+ const fix=j=>{
+  if(j?.productId!==f.productId||j.identityRetired)return;
+  if((j.code===f.fromCode&&j.title===f.fromTitle)||(f.rakumaUrl&&j.code===f.toCode&&j.title===f.toTitle)){
+   const fromCode=j.code,fromTitle=j.title,fromUrl=j.url;
+   j.code=f.toCode;j.title=f.toTitle;
+   if(f.rakumaUrl&&j.platform==='rakuma')j.url=f.rakumaUrl;
+   j.identityCorrection={key:f.key,fromCode,fromTitle,at:e.at,eventId:e.id,...(f.rakumaUrl?{fromUrl}: {})};
   }
   if(j.replyResume)fix(j.replyResume);
  };
  s.items.forEach(fix);
- // Derived undo snapshots must retain the corrected identity when restoring workflow state.
  for(const r of s.statusRecords||[]){r.before.forEach(fix);r.after.forEach(fix);}
  if(s.reportUndo)s.reportUndo.items.forEach(fix);
+ if(f.rakumaUrl)for(const j of s.items.filter(j=>j.productId===f.productId))if(s.observations)delete s.observations[j.id];
  return s;
 }
 
@@ -275,5 +286,5 @@ function captureEvent(j,v,now){
  const listed=v.listedAt==null?null:Date.parse(v.listedAt);ok(listed===null||(Number.isFinite(listed)&&listed<=captured),'出品日時が不正です');
  return {op:'capture',itemId:j.id,capture:{format:'ry132-capture-v1',platform:j.platform,code:v.code,expectedCode:j.code,photoConfirmed:v.photoConfirmed===true,url:u.origin+u.pathname.replace(/\/$/,''),listingId:m[1],price:v.price,likes:v.likes,state:v.state,capturedAt:stamp(captured),listedAt:listed===null?null:stamp(listed)}};
 }
-const api={identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
+const api={identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

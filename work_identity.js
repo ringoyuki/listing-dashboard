@@ -12,7 +12,6 @@ function issue(s,j){
  if(rows.length>1||codes.length>1)reason='CSVに商品ID・管理番号の重複があります';
  else if(!rows.length)reason='最新CSVに元の商品IDがありません';
  else if(rows[0].code!==j.code)reason='管理番号が変わっています';
- else if(rows[0].title!==j.title)reason='商品名が変わっています';
  else if(rows[0].descriptionCodes?.some(c=>c!==rows[0].code))reason='CSVの商品管理コードと説明文の管理番号が一致しません';
  if(!reason)return null;
  const candidates=[...new Set([...rows,...codes])].map(c=>({...id(c),descriptionCodes:c.descriptionCodes||[]}));

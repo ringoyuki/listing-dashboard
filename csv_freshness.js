@@ -3,10 +3,10 @@
 let pending=null,busy=false;
 const parse=window.parseCsv,run=window.runImport;
 const projectionKey='ry_front_catalog_revision_v2';
-function project(r){
-  if(!window.pendingRows?.length)throw Error('商品CSVとして読み取れません');
+function project(r,rows){
+  if(!rows?.length)throw Error('商品CSVとして読み取れません');
   const old=JSON.parse(localStorage.getItem('listing_mgr_v5')||'[]');
-  const next=SingleCatalog.project(old,{source:true,catalog:window.pendingRows});
+  const next=SingleCatalog.project(old,{source:true,catalog:rows});
   const raw=JSON.stringify(next);
   localStorage.setItem('listing_mgr_v5',raw);
   if(localStorage.getItem('listing_mgr_v5')!==raw)throw Error('検索データの保存確認に失敗しました');
@@ -31,7 +31,8 @@ window.runImport=async function(){
   busy=true;
   try{
     const r=await SharedShopsCsv.publish(pending.text,pending.name,Date.now());
-    run();project(r);
+    const rows=JSON.parse(pending.rows);
+    run();project(r,rows);
     localStorage.setItem('ry_front_csv_revision',r.revision);
     pending=null;
     if(typeof doSearch==='function')doSearch();
@@ -52,8 +53,9 @@ async function sync(){
       parse(r.text);
       if(!window.pendingRows?.length)throw Error('共通CSVを読み取れません');
       // A one-time search migration must not replay sales or staff work.
+      const rows=JSON.parse(JSON.stringify(window.pendingRows));
       if(!imported)run();
-      project(r);
+      project(r,rows);
       localStorage.setItem('ry_front_csv_revision',r.revision);
     }else{
       items=JSON.parse(localStorage.getItem('listing_mgr_v5')||'[]');
