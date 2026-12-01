@@ -14,7 +14,7 @@ let sharedCatalog=null,sharedDay=null,sharedRevision=null;
 async function refreshCatalog(){try{const r=await SharedShopsCsv.read();if(!r||OwnerDaily.day(Date.parse(r.importedAt))!==OwnerDaily.day(Date.now())){sharedCatalog=null;sharedDay=null;return;}if(r.revision!==sharedRevision){sharedCatalog=SingleWork.csv(SingleWork.empty(),r.text,r.name,Date.now()).catalog;sharedRevision=r.revision;}sharedDay=OwnerDaily.day(Date.parse(r.importedAt));}catch{sharedCatalog=null;sharedDay=null;}}
 function getContext(){const c=window.RY132OwnerWork?.context()||{records:[],catalog:[]};return sharedCatalog?{...c,catalog:sharedCatalog,csvDay:sharedDay}:c;}
 function rows(){return D.queue(state);}
-function linked(r){return getContext().records.filter(x=>x.role==='OWNER').flatMap(x=>x.items).find(j=>j.pinpointKey===r.key);}
+function linked(r,context=getContext()){return context.records.filter(x=>x.role==='OWNER').flatMap(x=>x.items).find(j=>j.pinpointKey===r.key);}
 let syncing=false,syncError='';
 function syncCompleted(){if(syncing)return;syncing=true;syncError='';try{for(const r of rows().filter(r=>r.completed)){try{window.RY132OwnerWork.linkPinpoint(r,getContext().catalog);}catch(e){syncError=r.c.code+'：終了予定の登録待ち — '+e.message;break;}}}finally{syncing=false;}}
 function undo(r){window.RY132OwnerWork.cancelPinpoint(r.key);save(D.markDone(state,r.key,false));reviewKey=null;active=r;window.RY132OwnerWork.refresh();render();}
@@ -28,13 +28,13 @@ function render(){
  const all=rows(),pending=all.filter(r=>!r.completed),done=all.filter(r=>r.completed),today=D.day(Date.now());
  active=(reviewKey&&done.find(r=>r.key===reviewKey))||pending.find(r=>r.key===active?.key)||pending[0]||null;
  el('p','未実施 '+pending.length+'件 ／ 今日追加 '+all.filter(r=>r.date===today).length+'件',section);
- const follow=done.map(r=>({r,j:linked(r)})).filter(x=>x.j?.stage==='active');
+ const context=getContext(),follow=done.map(r=>({r,j:linked(r,context)})).filter(x=>x.j?.stage==='active');
  if(follow.length){const area=el('div','',section);el('strong','セール中・終了予定（'+follow.length+'件）',area);for(const {r,j}of follow){const end=D.day(Date.parse(j.endAt)-1),expired=Date.now()>=Date.parse(j.endAt),label=expired?'終了・価格復帰':today===end&&!j.announced?'本日終了コメント':end+' 24時まで';button(r.c.code+' ／ '+label,()=>openNormal(j.id),area);}}
  const prev=done.slice().sort((a,b)=>a.completed.at.localeCompare(b.completed.at)).at(-1);if(prev)button('一つ前の作業に戻る',()=>{reviewKey=prev.key;active=prev;render();},section);
  if(!pending.length)el('p','未実施の候補はありません。新しい候補が届いたら追加します。',section);
  const workspace=el('div','',section);workspace.className='daily-workspace';const cards=el('div','',workspace);cards.className='daily-tabs';cards.setAttribute('aria-label','未実施の商品一覧');
  for(const r of pending){const b=button('',()=>{reviewKey=null;active=r;render();},cards);el('strong',r.c.code,b);el('span',r.c.title,b);el('small',r.date+' ／ 未実施',b);b.setAttribute('aria-pressed',String(active?.key===r.key));}
- if(active)card(active,workspace);
+ if(active)card(active,workspace,context);
  if(done.length){const details=el('details','',section);el('summary','実施済み（'+done.length+'件）',details);for(const r of done.slice().reverse()){const line=el('div',r.date+' '+r.c.code+' ',details);button('未実施へ戻す',()=>undo(r),line);}}
  const intake=el('details','',section);el('summary','候補の受け取り',intake);el('p','毎朝の取り込み用。普段は操作不要です。',intake);
  const input=el('textarea','',intake);input.setAttribute('aria-label','今日の候補データ');input.rows=3;input.style.width='95%';
@@ -42,13 +42,13 @@ function render(){
  button('候補と下書きを保存',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='オーナー候補_'+D.day(Date.now())+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);},intake);
  mount();
 }
-function card(r,parent){
- const {c,date}=r,now=Date.now(),context=getContext(),p=D.proposal(c,context,now),key=date+':'+c.listingId,stored=state.drafts[key];
+function card(r,parent,context){
+ const {c,date}=r,now=Date.now(),p=D.proposal(c,context,now),key=date+':'+c.listingId,stored=state.drafts[key];
  const box=el('article','',parent);box.className='daily-card';el('h3',c.code+'｜'+c.title,box);
  const links=el('div','',box);link('Shops管理画面 ↗','https://mercari-shops.com/seller/shops/qWn7JdhbsaotJpySx9NmFF/products/'+encodeURIComponent(c.shopProductId),links);link('登録済み商品ページ ↗',c.url,links);
  el('p','個人メルカリ '+c.currentPrice.toLocaleString()+'円 ／ いいね '+c.likes+'件',box);
  el('small','候補 '+date+' ／ 確認 '+new Date(c.checkedAt).toLocaleString('ja-JP'),box);
- if(r.completed){const rec=r.completed,plan=state.drafts[key];el('h3','実施済みの記録',box);el('p','開始時の記録：価格 '+Number(rec.price||plan?.price||0).toLocaleString()+'円 ／ 終了 '+(rec.endDate||plan?.endDate||'未記録')+' 24時',box);el('p','保存 '+new Date(rec.at).toLocaleString('ja-JP'),box);const j=linked(r);if(j){el('p','終了予定は通常作業に連動しています。終了当日の告知、終了後の価格復帰・コメント削除はこちらで行います。',box);button('終了予定・通常作業を開く',()=>openNormal(j.id),box);}else el('p',syncError||'終了予定を登録中です。',box);button('記録を取り消してやり直す',()=>undo(r),box);return;}
+ if(r.completed){const rec=r.completed,plan=state.drafts[key];el('h3','実施済みの記録',box);el('p','開始時の記録：価格 '+Number(rec.price||plan?.price||0).toLocaleString()+'円 ／ 終了 '+(rec.endDate||plan?.endDate||'未記録')+' 24時',box);el('p','保存 '+new Date(rec.at).toLocaleString('ja-JP'),box);const j=linked(r,context);if(j){el('p','終了予定は通常作業に連動しています。終了当日の告知、終了後の価格復帰・コメント削除はこちらで行います。',box);button('終了予定・通常作業を開く',()=>openNormal(j.id),box);}else el('p',syncError||'終了予定を登録中です。',box);button('記録を取り消してやり直す',()=>undo(r),box);return;}
  const why=el('details','',box);el('summary','選んだ理由',why);el('p',c.reason,why);link('候補シート ↗',r.source,why);
  if(p.j)button('この商品の通常作業を開く',()=>openNormal(p.j.id),box);
  if(D.day(Date.parse(c.checkedAt))!==D.day(now)){
