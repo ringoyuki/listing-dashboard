@@ -13,20 +13,20 @@ function copy(text,label,p,disabled){return button(label,async b=>{await navigat
 let sharedCatalog=null,sharedDay=null,sharedRevision=null;
 async function refreshCatalog(){try{const r=await SharedShopsCsv.read();if(!r||OwnerDaily.day(Date.parse(r.importedAt))!==OwnerDaily.day(Date.now())){sharedCatalog=null;sharedDay=null;return;}if(r.revision!==sharedRevision){sharedCatalog=SingleWork.csv(SingleWork.empty(),r.text,r.name,Date.now()).catalog;sharedRevision=r.revision;}sharedDay=OwnerDaily.day(Date.parse(r.importedAt));}catch{sharedCatalog=null;sharedDay=null;}}
 function getContext(){const c=window.RY132OwnerWork?.context()||{records:[],catalog:[]};return sharedCatalog?{...c,catalog:sharedCatalog,csvDay:sharedDay}:c;}
-function rows(){return state.batches.flatMap(b=>b.visibleIds.map(id=>({c:b.feed.items.find(c=>c.listingId===id),date:b.date,source:b.feed.sourceUrl})));}
+function rows(){return D.queue(state);}
 function toggle(){opened=!opened;section.hidden=!opened;document.getElementById('nav').hidden=opened;document.querySelector('.layout').hidden=opened;document.querySelector('footer').hidden=opened;updateButton();if(opened)render();}
-function updateButton(){const tools=document.getElementById('tools');if(!tools)return;let b=document.getElementById('daily-open');if(!b){b=button('',toggle,tools);b.id='daily-open';b.style.cssText='background:#75511c;border-color:#f2c879;font-weight:bold';}const count=rows().filter(r=>r.date===D.day(Date.now())).length;b.textContent=opened?'通常作業へ戻る':'今日の3件'+(count?'（'+count+'件）':'');b.setAttribute('aria-expanded',String(opened));}
+function updateButton(){const tools=document.getElementById('tools');if(!tools)return;let b=document.getElementById('daily-open');if(!b){b=button('',toggle,tools);b.id='daily-open';b.style.cssText='background:#75511c;border-color:#f2c879;font-weight:bold';}const count=rows().filter(r=>!r.completed).length;b.textContent=opened?'通常作業へ戻る':'今日の3件・未実施'+(count?'（'+count+'件）':'');b.setAttribute('aria-expanded',String(opened));}
 function mount(){updateButton();section.hidden=!opened;if(opened){document.getElementById('nav').hidden=true;document.querySelector('.layout').hidden=true;document.querySelector('footer').hidden=true;}}
 function render(){
- section.replaceChildren();el('h2','今日の3件｜オーナー専用',section);el('p','Shopsで在庫を確認 → 商品ページで価格変更 → コメント投稿',section);section.append(status);status.textContent='';
- const all=rows(),today=D.day(Date.now()),todays=all.filter(r=>r.date===today),past=all.filter(r=>r.date!==today);
- if(!active)active=todays[0]||null;
- if(!todays.length)el('p','本日の新しい候補はまだありません。',section);
+ section.replaceChildren();el('h2','今日の3件・未実施｜オーナー専用',section);el('p','未実施は翌日も残ります。古い候補から順に進められます。',section);section.append(status);status.textContent='';
+ const all=rows(),pending=all.filter(r=>!r.completed),done=all.filter(r=>r.completed),today=D.day(Date.now());
+ active=pending.find(r=>r.key===active?.key)||pending[0]||null;
+ el('p','未実施 '+pending.length+'件 ／ 今日追加 '+all.filter(r=>r.date===today).length+'件',section);
+ if(!pending.length)el('p','未実施の候補はありません。新しい候補が届いたら追加します。',section);
  const cards=el('div','',section);cards.className='daily-tabs';
- for(const r of todays)button(r.c.code+' '+r.c.title,()=>{active=r;render();},cards).setAttribute('aria-pressed',String(active?.date===r.date&&active.c.listingId===r.c.listingId));
- if(!active)active=todays[0]||null;
+ for(const r of pending)button(r.date+' '+r.c.code+' '+r.c.title,()=>{active=r;render();},cards).setAttribute('aria-pressed',String(active?.key===r.key));
  if(active)card(active);
- if(past.length){const details=el('details','',section);el('summary','以前の候補（'+past.length+'件）',details);for(const r of past.slice().reverse())button(r.date+' '+r.c.code,()=>{active=r;render();},details);}
+ if(done.length){const details=el('details','',section);el('summary','実施済み（'+done.length+'件）',details);for(const r of done.slice().reverse()){const line=el('div',r.date+' '+r.c.code+' ',details);button('未実施へ戻す',()=>{save(D.markDone(state,r.key,false));active=r;render();},line);}}
  const intake=el('details','',section);el('summary','候補の受け取り',intake);el('p','毎朝の取り込み用。普段は操作不要です。',intake);
  const input=el('textarea','',intake);input.setAttribute('aria-label','今日の候補データ');input.rows=3;input.style.width='95%';
  button('候補を受け取る',()=>{const feed=JSON.parse(input.value);const before=rows().length;save(D.merge(state,feed));active=null;render();status.textContent='受け取り・保存確認済み。新規 '+(rows().length-before)+'件（重複は追加しません）。';updateButton();},intake);
@@ -41,6 +41,13 @@ function card(r){
  el('small','候補 '+date+' ／ 確認 '+new Date(c.checkedAt).toLocaleString('ja-JP'),box);
  const why=el('details','',box);el('summary','選んだ理由',why);el('p',c.reason,why);link('候補シート ↗',r.source,why);
  if(p.j)button('この商品の通常作業を開く',()=>{opened=false;section.hidden=true;window.RY132OwnerWork.open(p.j.id);document.getElementById('nav').hidden=false;document.querySelector('.layout').hidden=false;mount();},box);
+ completion(r,box);
+ if(D.day(Date.parse(c.checkedAt))!==D.day(now)){
+  const check=el('div','',box);el('p','商品ページを開いて、現在価格・いいねを確認してください。',check);
+  const pl=el('label','現在価格（円）',check),pr=el('input','',pl);pr.type='number';pr.value=c.currentPrice;pr.setAttribute('aria-label','再確認の現在価格');
+  const ll=el('label','いいね数',check),lk=el('input','',ll);lk.type='number';lk.value=c.likes;lk.setAttribute('aria-label','再確認のいいね数');
+  button('販売中・商談なしを確認して保存',()=>{save(D.reconfirm(state,key,Number(pr.value),Number(lk.value)));render();status.textContent='現在価格を保存しました。期限切れの下書きは新しい終了日の案に更新しました。';},check);
+ }
  if(p.blocked){el('p',p.blocked,box).style.color='#ffb4b4';return;}
  const d=stored||{price:p.amount,endDate:p.endDate,confirmed:false,basePrice:c.currentPrice,confirmedDay:null};
  el('p',p.note,box).className='notice';
@@ -58,8 +65,14 @@ function card(r){
  el('p','実施前に、現在価格・過去のセール回数・商談の有無を商品ページと通常作業で確認してください。コメントは上の価格へ変更した後に投稿します。',box).className='daily-note';
  el('small','コピーは実施記録になりません。終了後の作業を連動させるため、実施したら通常作業へ記録してください。未登録の商品はオーナー用入口から追加できます。',box);
 }
+function completion(r,box){
+ const details=el('details','',box);el('summary','実施が済んだら',details);
+ const lab=el('label','',details),check=el('input','',lab);check.type='checkbox';check.style.cssText='display:inline;width:auto';lab.append('価格変更・コメント投稿と、通常作業への記録を済ませた');
+ const b=button('実施済みにする',()=>{if(!check.checked)return;save(D.markDone(state,r.key,true));active=null;render();status.textContent='実施済みに保存しました。未実施の候補だけ残しています。';},details,true);check.onchange=()=>b.disabled=!check.checked;
+ el('small','この一覧から外すための記録です。通常作業のセール終了・価格復帰予定は変更しません。',details);
+}
 const style=el('style','',document.head);style.textContent='.layout[hidden]{display:none!important}#owner-daily h2{margin:0;font-size:23px}#owner-daily h3{margin:12px 0}#owner-daily .daily-tabs{display:flex;gap:8px;flex-wrap:wrap}#owner-daily .daily-tabs button{flex:1;min-width:170px;text-align:left;background:#30445b}#owner-daily .daily-tabs button[aria-pressed=true]{border:2px solid #f2c879}#owner-daily .daily-card{border-top:1px solid #526174;margin-top:14px;padding-top:8px}#owner-daily .daily-link{display:inline-block;padding:9px 13px;margin:6px 8px 6px 0;background:#123b2c;color:#fff;border:1px solid #648b75;border-radius:6px;text-decoration:none}#owner-daily .daily-fields{display:flex;flex-wrap:wrap;align-items:end;gap:8px}#owner-daily input{display:block;box-sizing:border-box;width:190px;background:#fff;color:#111}#owner-daily .daily-note{color:#ffd48c;font-size:14px}#owner-daily .daily-actions button{display:inline-block;background:#21844c}#owner-daily details{margin:10px 0}#owner-daily .daily-flash{animation:daily-copy .5s ease-out}@keyframes daily-copy{0%{box-shadow:0 0 0 4px #b9f6c9;background:#55bc7d}100%{box-shadow:0 0 0 0 transparent}}';
 window.addEventListener('ry132-owner-work-rendered',()=>{mount();if(opened)render();});
 window.addEventListener('storage',e=>{if(e.key===D.KEY){raw=localStorage.getItem(D.KEY);try{state=raw?JSON.parse(raw):D.empty();active=null;render();}catch{status.textContent='候補データを再読み込みしてください';}}});
-await refreshCatalog();window.addEventListener('shared-csv-updated',async()=>{await refreshCatalog();if(opened)render();});window.addEventListener('focus',async()=>{await refreshCatalog();if(opened)render();});updateButton();render();
+await refreshCatalog();window.addEventListener('shared-csv-updated',async()=>{await refreshCatalog();if(opened)render();});window.addEventListener('focus',async()=>{await refreshCatalog();});updateButton();render();
 })();
