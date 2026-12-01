@@ -236,9 +236,10 @@ if(!['sold','owner','hold','unlisted'].includes(j.stage)){const more=el('details
 
 let restoreDraft=null,formBaseline='';
 function fields(){return Array.from($('detail').querySelectorAll('input[aria-label],select[aria-label],textarea[aria-label]')).map(n=>({label:n.getAttribute('aria-label'),value:n.value}));}
-function snapshot(){return {receipt:data?.file.receiptId,events:JSON.stringify(data?.events),selected,editing,ending,reviewing,pendingCsv,fields:fields()};}
+function draftEvents(d){return Array.isArray(d?.events)?JSON.stringify(d.events):d?.events;}
+function snapshot(){return {receipt:data?.file.receiptId,events:data?.events,selected,editing,ending,reviewing,pendingCsv,fields:fields()};}
 function temporarySave(){const d=snapshot();save({...data,draft:d});restoreDraft=d;msg='一時保存・読み戻し済み。このパソコンの同じブラウザで続けられます。毎日の最後は「作業終了」から結果JSONを保存・提出してください。';}
-function checkpoint(){return !!data?.draft&&JSON.stringify(data.draft)===JSON.stringify(snapshot())&&localStorage.getItem(KEY)===storedRaw;}
+function checkpoint(){return !!data?.draft&&draftEvents(data.draft)===JSON.stringify(data.events)&&JSON.stringify({...data.draft,events:data.events})===JSON.stringify(snapshot())&&localStorage.getItem(KEY)===storedRaw;}
 // Visual guidance only: copying never records marketplace execution.
 function guideSteps(){
  const box=$('detail');if(!box)return;
@@ -257,7 +258,7 @@ function syncConfirmedIdentity(){
  const before=s.items.find(j=>j.id===event.itemId);
  const events=N.append(data.file,data.events,event,Date.now());
  const after=N.replay(data.file,events).items.find(j=>j.id===event.itemId);
- const updateDraft=d=>d&&d.events===JSON.stringify(data.events)?{...d,events:JSON.stringify(events)}:d;
+ const updateDraft=d=>d&&draftEvents(d)===JSON.stringify(data.events)?{...d,events}:d;
  let report=data.pendingSoldReport;
  if(report?.includes('管理番号：'+before.code)&&report.includes(before.title))
   report=report.replace('管理番号：'+before.code,'管理番号：'+after.code).replace(before.title,after.title);
@@ -345,11 +346,11 @@ function ownerIdentityList(s,parent){
 }
 
 let identityBlockedSelection=false;
-function render(){syncConfirmedIdentity();syncIdentityDecisions();identityBlockedSelection=false;renderView();window.dispatchEvent(new Event('ry132-owner-work-rendered'));guideSteps();window.RY132SaleContext?.render(identityBlockedSelection?null:data,selected);const d=restoreDraft;restoreDraft=null;if(d&&d.receipt===data?.file.receiptId&&d.events===JSON.stringify(data.events)&&d.selected===selected){for(const f of d.fields){const n=Array.from($('detail').querySelectorAll('[aria-label]')).find(n=>n.getAttribute('aria-label')===f.label);if(n){n.value=f.value;n.dispatchEvent(new Event('change',{bubbles:true}));}}}formBaseline=JSON.stringify(fields());}
-if(data?.draft&&data.draft.receipt===data.file.receiptId&&data.draft.events===JSON.stringify(data.events)){restoreDraft=data.draft;({selected,editing,ending,reviewing,pendingCsv}=data.draft);}
+function render(){syncConfirmedIdentity();syncIdentityDecisions();identityBlockedSelection=false;renderView();window.dispatchEvent(new Event('ry132-owner-work-rendered'));guideSteps();window.RY132SaleContext?.render(identityBlockedSelection?null:data,selected);const d=restoreDraft;restoreDraft=null;if(d&&d.receipt===data?.file.receiptId&&draftEvents(d)===JSON.stringify(data.events)&&d.selected===selected){for(const f of d.fields){const n=Array.from($('detail').querySelectorAll('[aria-label]')).find(n=>n.getAttribute('aria-label')===f.label);if(n){n.value=f.value;n.dispatchEvent(new Event('change',{bubbles:true}));}}}formBaseline=JSON.stringify(fields());}
+if(data?.draft&&data.draft.receipt===data.file.receiptId&&draftEvents(data.draft)===JSON.stringify(data.events)){restoreDraft=data.draft;({selected,editing,ending,reviewing,pendingCsv}=data.draft);}
 
 let syncingCsv=false;
-async function syncSharedCsv(){if(recovery||syncingCsv||!data||fault||pendingCsv)return;syncingCsv=true;try{const r=await SharedShopsCsv.read();if(!r||(r.revision===data.sharedCsvRevision&&csvReady()&&N.replay(data.file,data.events).csv?.flowVersion>=32)||N.date(Date.parse(r.importedAt))!==N.date(Date.now()))return;const d=snapshot();const e=N.csvEvent(data.file,r.text,r.name,r.modified,r.hash,N.replay(data.file,data.events).items);const events=N.append(data.file,data.events,{...e,flowVersion:32},Date.now());d.events=JSON.stringify(events);save({...data,events,sharedCsvRevision:r.revision,csvWorkDay:N.date(Date.parse(r.importedAt)),draft:null});restoreDraft=d;msg='共通CSVを反映しました。入力途中の内容は保持しています。';render();}catch(e){msg='共通CSV反映失敗：'+e.message;$('message').textContent=msg;}finally{syncingCsv=false;}}
+async function syncSharedCsv(){if(recovery||syncingCsv||!data||fault||pendingCsv)return;syncingCsv=true;try{const r=await SharedShopsCsv.read();if(!r||(r.revision===data.sharedCsvRevision&&csvReady()&&N.replay(data.file,data.events).csv?.flowVersion>=32)||N.date(Date.parse(r.importedAt))!==N.date(Date.now()))return;const d=snapshot();const e=N.csvEvent(data.file,r.text,r.name,r.modified,r.hash,N.replay(data.file,data.events).items);const events=N.append(data.file,data.events,{...e,flowVersion:32},Date.now());d.events=events;save({...data,events,sharedCsvRevision:r.revision,csvWorkDay:N.date(Date.parse(r.importedAt)),draft:null});restoreDraft=d;msg='共通CSVを反映しました。入力途中の内容は保持しています。';render();}catch(e){msg='共通CSV反映失敗：'+e.message;$('message').textContent=msg;}finally{syncingCsv=false;}}
 
 if(worker==='OWNER'&&!owner){window.RY132OwnerWork={
  linkPinpoint(r,cat){
