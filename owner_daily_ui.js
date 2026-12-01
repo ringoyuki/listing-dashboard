@@ -1,6 +1,6 @@
 (async()=>{'use strict';await(window.OwnerEntryReady||Promise.resolve());
 const q=new URL(location.href).searchParams;if(q.get('worker')!=='OWNER'||q.get('owner')==='1'||q.get('normal')!=='1')return;
-const D=OwnerDaily;let raw=localStorage.getItem(D.KEY),state,opened=q.get('daily')==='1',active=null;
+const D=OwnerDaily;let raw=localStorage.getItem(D.KEY),state,opened=q.get('daily')==='1',active=null,reviewKey=null;
 try{state=raw?JSON.parse(raw):D.empty();if(state.format!==D.FORMAT)throw Error('形式不一致');}catch{return;}
 const el=(tag,text,parent)=>{const n=document.createElement(tag);n.textContent=text||'';if(parent)parent.append(n);return n;};
 const section=el('section','');section.id='owner-daily';section.hidden=!opened;
@@ -15,33 +15,34 @@ async function refreshCatalog(){try{const r=await SharedShopsCsv.read();if(!r||O
 function getContext(){const c=window.RY132OwnerWork?.context()||{records:[],catalog:[]};return sharedCatalog?{...c,catalog:sharedCatalog,csvDay:sharedDay}:c;}
 function rows(){return D.queue(state);}
 function toggle(){opened=!opened;section.hidden=!opened;document.getElementById('nav').hidden=opened;document.querySelector('.layout').hidden=opened;document.querySelector('footer').hidden=opened;updateButton();if(opened)render();}
-function updateButton(){const tools=document.getElementById('tools');if(!tools)return;let b=document.getElementById('daily-open');if(!b){b=button('',toggle,tools);b.id='daily-open';b.style.cssText='background:#75511c;border-color:#f2c879;font-weight:bold';}const count=rows().filter(r=>!r.completed).length;b.textContent=opened?'通常作業へ戻る':'今日の3件・未実施'+(count?'（'+count+'件）':'');b.setAttribute('aria-expanded',String(opened));}
+function updateButton(){const tools=document.getElementById('tools');if(!tools)return;let b=document.getElementById('daily-open');if(!b){b=button('',toggle,tools);b.id='daily-open';b.style.cssText='background:#75511c;border-color:#f2c879;font-weight:bold';}const count=rows().filter(r=>!r.completed).length;b.textContent=opened?'通常作業へ戻る':'ピンポイントセール'+(count?'（'+count+'件）':'');b.setAttribute('aria-expanded',String(opened));}
 function mount(){updateButton();section.hidden=!opened;if(opened){document.getElementById('nav').hidden=true;document.querySelector('.layout').hidden=true;document.querySelector('footer').hidden=true;}}
 function render(){
- section.replaceChildren();el('h2','今日の3件・未実施｜オーナー専用',section);el('p','未実施は翌日も残ります。古い候補から順に進められます。',section);section.append(status);status.textContent='';
+ section.replaceChildren();el('h2','ピンポイントセール｜オーナー専用',section);el('p','未実施は翌日も残ります。古い候補から順に進められます。',section);section.append(status);status.textContent='';
  const all=rows(),pending=all.filter(r=>!r.completed),done=all.filter(r=>r.completed),today=D.day(Date.now());
- active=pending.find(r=>r.key===active?.key)||pending[0]||null;
+ active=(reviewKey&&done.find(r=>r.key===reviewKey))||pending.find(r=>r.key===active?.key)||pending[0]||null;
  el('p','未実施 '+pending.length+'件 ／ 今日追加 '+all.filter(r=>r.date===today).length+'件',section);
+ const prev=done.slice().sort((a,b)=>a.completed.at.localeCompare(b.completed.at)).at(-1);if(prev)button('一つ前の作業に戻る',()=>{reviewKey=prev.key;active=prev;render();},section);
  if(!pending.length)el('p','未実施の候補はありません。新しい候補が届いたら追加します。',section);
- const cards=el('div','',section);cards.className='daily-tabs';
- for(const r of pending)button(r.date+' '+r.c.code+' '+r.c.title,()=>{active=r;render();},cards).setAttribute('aria-pressed',String(active?.key===r.key));
- if(active)card(active);
- if(done.length){const details=el('details','',section);el('summary','実施済み（'+done.length+'件）',details);for(const r of done.slice().reverse()){const line=el('div',r.date+' '+r.c.code+' ',details);button('未実施へ戻す',()=>{save(D.markDone(state,r.key,false));active=r;render();},line);}}
+ const workspace=el('div','',section);workspace.className='daily-workspace';const cards=el('div','',workspace);cards.className='daily-tabs';cards.setAttribute('aria-label','未実施の商品一覧');
+ for(const r of pending){const b=button('',()=>{reviewKey=null;active=r;render();},cards);el('strong',r.c.code,b);el('span',r.c.title,b);el('small',r.date+' ／ 未実施',b);b.setAttribute('aria-pressed',String(active?.key===r.key));}
+ if(active)card(active,workspace);
+ if(done.length){const details=el('details','',section);el('summary','実施済み（'+done.length+'件）',details);for(const r of done.slice().reverse()){const line=el('div',r.date+' '+r.c.code+' ',details);button('未実施へ戻す',()=>{save(D.markDone(state,r.key,false));reviewKey=null;active=r;render();},line);}}
  const intake=el('details','',section);el('summary','候補の受け取り',intake);el('p','毎朝の取り込み用。普段は操作不要です。',intake);
  const input=el('textarea','',intake);input.setAttribute('aria-label','今日の候補データ');input.rows=3;input.style.width='95%';
  button('候補を受け取る',()=>{const feed=JSON.parse(input.value);const before=rows().length;save(D.merge(state,feed));active=null;render();status.textContent='受け取り・保存確認済み。新規 '+(rows().length-before)+'件（重複は追加しません）。';updateButton();},intake);
  button('候補と下書きを保存',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='オーナー候補_'+D.day(Date.now())+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);},intake);
  mount();
 }
-function card(r){
+function card(r,parent){
  const {c,date}=r,now=Date.now(),context=getContext(),p=D.proposal(c,context,now),key=date+':'+c.listingId,stored=state.drafts[key];
- const box=el('article','',section);box.className='daily-card';el('h3',c.code+'｜'+c.title,box);
+ const box=el('article','',parent);box.className='daily-card';el('h3',c.code+'｜'+c.title,box);
  const links=el('div','',box);link('Shops管理画面 ↗','https://mercari-shops.com/seller/shops/qWn7JdhbsaotJpySx9NmFF/products/'+encodeURIComponent(c.shopProductId),links);link('登録済み商品ページ ↗',c.url,links);
  el('p','個人メルカリ '+c.currentPrice.toLocaleString()+'円 ／ いいね '+c.likes+'件',box);
  el('small','候補 '+date+' ／ 確認 '+new Date(c.checkedAt).toLocaleString('ja-JP'),box);
+ if(r.completed){const rec=r.completed,plan=state.drafts[key];el('h3','実施済みの記録',box);el('p','価格 '+Number(rec.price||plan?.price||0).toLocaleString()+'円 ／ 終了 '+(rec.endDate||plan?.endDate||'未記録')+' 24時',box);el('p','保存 '+new Date(rec.at).toLocaleString('ja-JP'),box);button('記録を取り消してやり直す',()=>{save(D.markDone(state,key,false));reviewKey=null;active=r;render();status.textContent='この枠の実施記録を取り消しました。実商品の価格やコメントは変更していません。';},box);return;}
  const why=el('details','',box);el('summary','選んだ理由',why);el('p',c.reason,why);link('候補シート ↗',r.source,why);
  if(p.j)button('この商品の通常作業を開く',()=>{opened=false;section.hidden=true;window.RY132OwnerWork.open(p.j.id);document.getElementById('nav').hidden=false;document.querySelector('.layout').hidden=false;mount();},box);
- completion(r,box);
  if(D.day(Date.parse(c.checkedAt))!==D.day(now)){
   const check=el('div','',box);el('p','商品ページを開いて、現在価格・いいねを確認してください。',check);
   const pl=el('label','現在価格（円）',check),pr=el('input','',pl);pr.type='number';pr.value=c.currentPrice;pr.setAttribute('aria-label','再確認の現在価格');
@@ -55,23 +56,20 @@ function card(r){
  const lab=el('label','今回の価格（円）',fields),amount=el('input','',lab);amount.type='number';amount.min='300';amount.max=String(c.currentPrice-1);amount.value=d.price;amount.setAttribute('aria-label','特別枠の価格');
  const dl=el('label','終了日（24時まで）',fields),end=el('input','',dl);end.type='date';end.value=d.endDate;end.min=D.day(now);end.setAttribute('aria-label','特別枠の終了日');
  const saveDraft=()=>{const next={price:Number(amount.value),endDate:end.value,basePrice:c.currentPrice,confirmed:false,confirmedDay:null};D.validateDraft(c,next);save({...state,drafts:{...state.drafts,[key]:next}});render();status.textContent='価格・期限の下書きを保存しました。コメントも更新しました。';};
- button('金額・期限を保存',saveDraft,fields);
+ button('コメントに反映',saveDraft,fields);
  let text;try{text=D.comment(c,d,now);}catch(e){el('p',e.message+'。金額・期限を保存し直してください。',box).style.color='#ffb4b4';return;}
  const controls=el('div','',box);controls.className='daily-actions';
  copy(String(d.price),'金額 '+d.price.toLocaleString()+'円をコピー',controls,false);
  copy(text,'セールコメントをコピー',controls,false);
  for(const field of [amount,end])field.addEventListener('input',()=>{for(const b of controls.querySelectorAll('button'))b.disabled=true;status.textContent='金額・期限を保存すると、コピーする文面も更新されます。';});
+ el('p','価格変更・コメント投稿が終わったら、下のボタンで次の商品へ進みます。',box).className='daily-note';
+ button('実施済みを保存して次へ',()=>{const d={price:Number(amount.value),endDate:end.value};const pending=rows().filter(x=>!x.completed),i=pending.findIndex(x=>x.key===r.key);save(D.finish(state,key,d));reviewKey=null;active=pending[i+1]||pending.find(x=>x.key!==r.key)||null;render();status.textContent=c.code+' を実施済みに保存しました。';section.scrollIntoView({block:'start'});},box).className='daily-finish';
  const preview=el('details','',box);el('summary','コメントを見る',preview);el('pre',text,preview).style.cssText='white-space:pre-wrap;font:inherit;overflow-wrap:anywhere';
  el('p','実施前に、現在価格・過去のセール回数・商談の有無を商品ページと通常作業で確認してください。コメントは上の価格へ変更した後に投稿します。',box).className='daily-note';
- el('small','コピーは実施記録になりません。終了後の作業を連動させるため、実施したら通常作業へ記録してください。未登録の商品はオーナー用入口から追加できます。',box);
-}
-function completion(r,box){
- const details=el('details','',box);el('summary','実施が済んだら',details);
- const lab=el('label','',details),check=el('input','',lab);check.type='checkbox';check.style.cssText='display:inline;width:auto';lab.append('価格変更・コメント投稿と、通常作業への記録を済ませた');
- const b=button('実施済みにする',()=>{if(!check.checked)return;save(D.markDone(state,r.key,true));active=null;render();status.textContent='実施済みに保存しました。未実施の候補だけ残しています。';},details,true);check.onchange=()=>b.disabled=!check.checked;
- el('small','この一覧から外すための記録です。通常作業のセール終了・価格復帰予定は変更しません。',details);
+ el('small','この枠の実施記録は保存されます。通常作業の終了・価格復帰予定との自動連動はまだありません。',box);
 }
 const style=el('style','',document.head);style.textContent='.layout[hidden]{display:none!important}#owner-daily h2{margin:0;font-size:23px}#owner-daily h3{margin:12px 0}#owner-daily .daily-tabs{display:flex;gap:8px;flex-wrap:wrap}#owner-daily .daily-tabs button{flex:1;min-width:170px;text-align:left;background:#30445b}#owner-daily .daily-tabs button[aria-pressed=true]{border:2px solid #f2c879}#owner-daily .daily-card{border-top:1px solid #526174;margin-top:14px;padding-top:8px}#owner-daily .daily-link{display:inline-block;padding:9px 13px;margin:6px 8px 6px 0;background:#123b2c;color:#fff;border:1px solid #648b75;border-radius:6px;text-decoration:none}#owner-daily .daily-fields{display:flex;flex-wrap:wrap;align-items:end;gap:8px}#owner-daily input{display:block;box-sizing:border-box;width:190px;background:#fff;color:#111}#owner-daily .daily-note{color:#ffd48c;font-size:14px}#owner-daily .daily-actions button{display:inline-block;background:#21844c}#owner-daily details{margin:10px 0}#owner-daily .daily-flash{animation:daily-copy .5s ease-out}@keyframes daily-copy{0%{box-shadow:0 0 0 4px #b9f6c9;background:#55bc7d}100%{box-shadow:0 0 0 0 transparent}}';
+style.textContent+='#owner-daily .daily-workspace{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;align-items:start}#owner-daily .daily-tabs{display:flex;flex-direction:column;flex-wrap:nowrap;max-height:72vh;overflow:auto;padding:16px;background:#172535;border-radius:12px}#owner-daily .daily-tabs button{flex:none;width:100%;min-width:0;margin:0 0 6px;box-sizing:border-box}#owner-daily .daily-tabs strong,#owner-daily .daily-tabs span,#owner-daily .daily-tabs small{display:block}#owner-daily .daily-tabs span{font-size:14px;margin:5px 0}#owner-daily .daily-tabs small{font-size:12px}#owner-daily .daily-tabs button[aria-pressed=true]{background:#197287;border-color:#87e8ff}#owner-daily .daily-card{border:0;margin:0;padding:20px;min-width:0;background:#172535;border-radius:12px}#owner-daily .daily-finish{background:#21844c;font-size:18px;font-weight:bold;margin:10px 0}#owner-daily .daily-fields input{max-width:100%}@media(max-width:760px){#owner-daily .daily-workspace{grid-template-columns:1fr}#owner-daily .daily-tabs{max-height:220px}}';
 window.addEventListener('ry132-owner-work-rendered',()=>{mount();if(opened)render();});
 window.addEventListener('storage',e=>{if(e.key===D.KEY){raw=localStorage.getItem(D.KEY);try{state=raw?JSON.parse(raw):D.empty();active=null;render();}catch{status.textContent='候補データを再読み込みしてください';}}});
 await refreshCatalog();window.addEventListener('shared-csv-updated',async()=>{await refreshCatalog();if(opened)render();});window.addEventListener('focus',async()=>{await refreshCatalog();});updateButton();render();
