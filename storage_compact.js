@@ -19,5 +19,5 @@ const api={pack,unpack};if(typeof module!=='undefined')module.exports=api;
 if(!root.Storage||root.RYCompactStorage)return;root.RYCompactStorage=api;const get=Storage.prototype.getItem,set=Storage.prototype.setItem;
 Storage.prototype.getItem=function(key){const value=get.call(this,key);return this===root.localStorage&&keys.has(String(key))?unpack(value):value;};
 Storage.prototype.setItem=function(key,value){key=String(key);value=String(value);if(this!==root.localStorage||!keys.has(key))return set.call(this,key,value);const compressed=pack(value),stored=compressed.length<value.length?compressed:value;if(unpack(stored)!==value)throw Error('保存前の照合に失敗しました。既存データは変更していません');try{set.call(this,key,stored);}catch(e){if(e.name==='QuotaExceededError')throw Error('保存容量が不足しています。データは削除せず、オーナー用JSONを保存してください。今回の変更は保存されていません');throw e;}if(unpack(get.call(this,key))!==value)throw Error('保存後の照合に失敗しました');};
-for(const key of keys){const value=get.call(localStorage,key);if(value&&!value.startsWith(dagPrefix)){try{localStorage.setItem(key,unpack(value));}catch(e){console.warn('既存データを保持：'+e.message);}}}
+for(const key of keys){const value=get.call(localStorage,key);if(value&&!value.startsWith(densePrefix)){try{localStorage.setItem(key,unpack(value));}catch(e){console.warn('既存データを保持：'+e.message);}}}
 })(globalThis);
