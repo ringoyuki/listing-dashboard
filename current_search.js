@@ -1,14 +1,27 @@
+var searchCategory = "";
+var searchLimit = 20;
+function searchStatusMatches(item){
+  var key = item.stock >= 1 ? (String(item.status)==="1" ? "private-stock" : "public") : (String(item.status)==="1" ? "private" : "sold");
+  var box=document.getElementById("filter-"+key);
+  return !box || box.checked;
+}
+function searchCategoryMatches(item){return !searchCategory || searchCategory==="*" || (searchCategory==="__untagged__" ? !String(item.category||"").trim() : String(item.category||"").trim()===searchCategory);}
 /* Current CSV search only. Historical dictionaries are never search results. */
-function doSearch(){
+function doSearch(more){
+  if(more !== true)searchLimit=20;
+  if(window.refreshSearchCategories)window.refreshSearchCategories();
   var code  = document.getElementById('inp-code').value.trim();
   var title = document.getElementById('inp-title').value.trim();
-  if (!code && !title){ showToast('管理番号か商品名を入力してください'); return; }
+  if (!code && !title && !searchCategory){
+    document.getElementById('results').innerHTML='<div class="welcome"><div class="welcome-icon">🔍</div><p>カテゴリーを選ぶか、管理番号・商品名で検索してください</p></div>'; return;
+  }
 
   var lc = code.toLowerCase();
   var lt = title.toLowerCase();
 
   var matched = items.filter(function(item){
-    if (item.csvAbsent) return false;
+    if (item.csvAbsent || !searchCategoryMatches(item)) return false;
+    if(!code && !title)return true;
     var matchCode = false;
       if (code) {
         var ic = (item.code || '').toLowerCase();
@@ -36,34 +49,22 @@ function doSearch(){
     return aE - bE;
   });
 
-  var fPub = document.getElementById('filter-public') ? document.getElementById('filter-public').checked : true;
-  var fPrivStock = document.getElementById('filter-private-stock') ? document.getElementById('filter-private-stock').checked : true;
-  var fPriv = document.getElementById('filter-private') ? document.getElementById('filter-private').checked : true;
-  var fSold = document.getElementById('filter-sold') ? document.getElementById('filter-sold').checked : true;
-
-  matched = matched.filter(function(item){
-    var isPrivStock = (item.stock >= 1 && item.status === '1');
-    var isPub = (item.stock >= 1 && item.status !== '1');
-    var isPriv = (item.stock < 1 && item.status === '1');
-    var isSold = (item.stock < 1 && item.status !== '1');
-    
-    if (isPub && !fPub) return false;
-    if (isPrivStock && !fPrivStock) return false;
-    if (isPriv && !fPriv) return false;
-    if (isSold && !fSold) return false;
-    return true;
-  });
+  matched = matched.filter(searchStatusMatches);
 
   var el = document.getElementById('results');
 
   if (!matched.length) {
-    el.innerHTML = renderNotFound(code, title);
+    el.innerHTML = searchCategory ? '<div class="welcome"><p>この条件に一致する商品はありません</p></div>' : renderNotFound(code, title);
     return;
   }
 
-  el.innerHTML = matched.slice(0,20).map(function(item){
+  el.innerHTML = '<p style="color:#94a3b8;margin:0 0 12px" role="status">'+matched.length+'件中 '+Math.min(searchLimit,matched.length)+'件を表示</p>' + matched.slice(0,searchLimit).map(function(item){
     return renderCard(item, code, title);
   }).join('');
+  if(matched.length>searchLimit){
+    var more=document.createElement('button');more.className='pbtn pbtn-code';more.textContent='さらに20件表示';
+    more.onclick=function(){searchLimit+=20;window.doSearch(true);};el.appendChild(more);
+  }
 }
 
 // ===== 商品が見つからない場合 =====
