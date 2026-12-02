@@ -5,9 +5,9 @@ globalThis.RY132SaleAIUI={mount(parent,job,isSelling){
  const el=t=>document.createElement(t),wrap=el('div'),choices=el('div'),ai=el('button'),normal=el('button'),button=el('button'),redo=el('button'),status=el('p'),details=el('details'),summary=el('summary'),preview=el('textarea');
  wrap.style.cssText='border-top:1px solid #ccd8dd;margin-top:10px;padding-top:8px';choices.setAttribute('role','group');choices.setAttribute('aria-label','セール文面');choices.style.cssText='display:flex;gap:6px;margin:5px 0';
  ai.textContent='API文';normal.textContent='従来文';for(const x of[ai,normal,button,redo])x.type='button';for(const x of[ai,normal])x.style.cssText='flex:1;width:auto;margin:0;padding:7px 10px';
- choices.append(ai,normal);redo.textContent='作り直す';redo.title='新しくAPIで生成します（無料クレジットを使用）';redo.style.cssText='margin-top:5px;padding:7px';redo.hidden=true;
+ choices.append(normal,ai);redo.textContent='作り直す';redo.title='新しくAPIで生成します（無料クレジットを使用）';redo.style.cssText='margin-top:5px;padding:7px';redo.hidden=true;
  summary.textContent='コメントを見る';preview.readOnly=true;preview.setAttribute('aria-label','生成したセールコメント');preview.style.cssText='width:100%;box-sizing:border-box;min-height:180px;font:inherit;margin-top:6px';details.append(summary,preview);details.hidden=true;status.setAttribute('role','status');status.style.cssText='font-size:12px;margin:5px 0';wrap.append(choices,button,redo,status,details);parent.append(wrap);
- let mode='ai',generated='',displayed='',busy=false,pendingKey='',ticket=0,live=true,slowTimer,timeout,flashTimer,flashAnimation;
+ let mode='normal',generated='',displayed='',busy=false,pendingKey='',ticket=0,live=true,slowTimer,timeout,flashTimer,flashAnimation;
  function valid(){try{return isSelling()&&(RY132SaleAI.validate(c),true);}catch{return false;}}
  function clear(){clearTimeout(slowTimer);clearTimeout(timeout);}
  function paint(){ai.setAttribute('aria-pressed',String(mode==='ai'));normal.setAttribute('aria-pressed',String(mode==='normal'));ai.style.background=mode==='ai'?'#126b81':'#5d7179';normal.style.background=mode==='normal'?'#126b81':'#5d7179';button.disabled=busy;button.textContent=busy?'生成中…':mode==='normal'?'従来文をコピー':generated?'API文をコピー':displayed?'従来文をコピー（API未利用）':'セールコメントを生成・コピー';redo.hidden=mode!=='ai'||!generated;redo.disabled=busy;}
