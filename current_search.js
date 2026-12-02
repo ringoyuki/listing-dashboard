@@ -1,27 +1,7 @@
-var searchCategory = "";
-var searchLimit = 20;
-function searchStatusMatches(item){
-  var key = item.stock >= 1 ? (String(item.status)==="1" ? "private-stock" : "public") : (String(item.status)==="1" ? "private" : "sold");
-  var box=document.getElementById("filter-"+key);
-  return !box || box.checked;
-}
-function searchCategoryMatches(item){return !searchCategory || searchCategory==="*" || (searchCategory==="__untagged__" ? !String(item.category||"").trim() : String(item.category||"").trim()===searchCategory);}
-/* Current CSV search only. Historical dictionaries are never search results. */
-function doSearch(more){
-  if(more !== true)searchLimit=20;
-  if(window.refreshSearchCategories)window.refreshSearchCategories();
-  var code  = document.getElementById('inp-code').value.trim();
-  var title = document.getElementById('inp-title').value.trim();
-  if (!code && !title && !searchCategory){
-    document.getElementById('results').innerHTML='<div class="welcome"><div class="welcome-icon">🔍</div><p>カテゴリーを選ぶか、管理番号・商品名で検索してください</p></div>'; return;
-  }
-
-  var lc = code.toLowerCase();
-  var lt = title.toLowerCase();
-
-  var matched = items.filter(function(item){
-    if (item.csvAbsent || !searchCategoryMatches(item)) return false;
-    if(!code && !title)return true;
+function searchTextMatches(item,code,title){
+    var lc=code.toLowerCase(),lt=title.toLowerCase();
+    if (item.csvAbsent) return false;
+    if(!code && !title)return false;
     var matchCode = false;
       if (code) {
         var ic = (item.code || '').toLowerCase();
@@ -40,7 +20,34 @@ function doSearch(more){
       if (code) return matchCode;
       if (title) return matchTitle;
       return false;
-  });
+}
+
+var searchQueryKey = null;
+var searchCategory = "";
+var searchLimit = 20;
+function searchStatusMatches(item){
+  var key = item.stock >= 1 ? (String(item.status)==="1" ? "private-stock" : "public") : (String(item.status)==="1" ? "private" : "sold");
+  var box=document.getElementById("filter-"+key);
+  return !box || box.checked;
+}
+function searchCategoryMatches(item){return !searchCategory || searchCategory==="*" || (searchCategory==="__untagged__" ? !String(item.category||"").trim() : String(item.category||"").trim()===searchCategory);}
+/* Current CSV search only. Historical dictionaries are never search results. */
+function doSearch(more){
+  if(more !== true)searchLimit=20;
+  if(window.refreshSearchCategories)window.refreshSearchCategories();
+  var code  = document.getElementById('inp-code').value.trim();
+  var title = document.getElementById('inp-title').value.trim();
+  var queryKey=JSON.stringify([code,title]);
+  if(searchQueryKey!==queryKey){searchCategory='*';searchQueryKey=queryKey;}
+  if(window.refreshSearchCategories)window.refreshSearchCategories();
+  if (!code && !title){
+    document.getElementById('results').innerHTML='<div class="welcome"><div class="welcome-icon">🔍</div><p>管理番号・商品名で検索すると、検索結果をカテゴリーで絞り込めます</p></div>'; return;
+  }
+
+  var lc = code.toLowerCase();
+  var lt = title.toLowerCase();
+
+  var matched = items.filter(function(item){return searchTextMatches(item,code,title) && searchCategoryMatches(item);});
 
   // 完全一致を上位に
   matched.sort(function(a,b){
@@ -54,7 +61,7 @@ function doSearch(more){
   var el = document.getElementById('results');
 
   if (!matched.length) {
-    el.innerHTML = searchCategory ? '<div class="welcome"><p>この条件に一致する商品はありません</p></div>' : renderNotFound(code, title);
+    el.innerHTML = searchCategory && searchCategory!=='*' ? '<div class="welcome"><p>この条件に一致する商品はありません</p></div>' : renderNotFound(code, title);
     return;
   }
 

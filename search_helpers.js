@@ -7,22 +7,25 @@ const area=document.createElement('div');area.id='search-categories';area.setAtt
 area.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px';panel.append(area);
 function render(){
   area.replaceChildren();
-  const label=document.createElement('span');label.textContent='カテゴリー';area.append(label);
-  const current=items.filter(x=>!x.csvAbsent),counts=new Map();
-  current.forEach(x=>{const tag=String(x.category||'').trim();if(tag&&!counts.has(tag))counts.set(tag,0);if(searchStatusMatches(x))counts.set(tag,(counts.get(tag)||0)+1);});
-  const total=current.filter(searchStatusMatches).length;
+  const code=document.getElementById('inp-code').value.trim(),title=document.getElementById('inp-title').value.trim();
+  const current=items.filter(x=>searchTextMatches(x,code,title)&&searchStatusMatches(x)),counts=new Map();
+  area.style.display=current.length?'flex':'none';
+  if(!current.length)return;
+  const label=document.createElement('span');label.textContent='検索結果のカテゴリー';area.append(label);
+  current.forEach(x=>{const tag=String(x.category||'').trim();counts.set(tag,(counts.get(tag)||0)+1);});
+  const total=current.length;
   function button(value,text,count,tip){
     const b=document.createElement('button');b.type='button';b.className='pbtn pbtn-code';b.textContent=text+'（'+count+'）';b.title=tip||text;
     const selected=searchCategory===value;b.setAttribute('aria-pressed',String(selected));
     if(selected)b.style.cssText='background:#176e80;border-color:#67e8f9;color:#fff';
-    b.onclick=()=>{searchCategory=value;document.getElementById('inp-code').value='';document.getElementById('inp-title').value='';window.doSearch();};
+    b.onclick=()=>{searchCategory=value;window.doSearch();};
     area.append(b);
   }
   button('*','すべて',total);
   [...counts].filter(([tag])=>tag).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ja')).forEach(([tag,count])=>{
     button(tag,tag.replace(/^[#＃]yuki/i,'').replace(/^[#＃]/,''),count,tag);
   });
-  button('__untagged__','タグなし',counts.get('')||0);
+  if(counts.has(''))button('__untagged__','タグなし',counts.get(''));
 }
 window.refreshSearchCategories=render;
 const stats=window.updateStats;
