@@ -171,6 +171,13 @@ if(e.op==='listing_price_skip'){
  const basis=yahooCapacityPrice(s,j,at);ok(basis<=YAHOO_SKIP_PRICE,'Shopsセール前価格1万円以下が対象です');
  j.stage='unlisted';j.reason='新規出品スキップ（Shopsセール前価格 '+basis.toLocaleString('ja-JP')+'円・1万円以下）';return s;
 }
+if(e.op==='hold'&&e.saleState==='listing_deleted'){
+ ok(e.flowVersion>=34&&j.platform==='yahoo_flea'&&['wait','price','active'].includes(j.stage),'登録済みYahoo!フリマの値下げ対象だけ記録できます');
+ ok(e.confirmed===true&&urlOK(j.url,j.platform)&&e.url===j.url,'登録済み商品URLを開いて商品がないことを確認してください');
+ ok(e.pageEvidence?.status==='page'&&e.pageEvidence.url===j.url,'削除を確認した登録済みURLを残してください');
+ s.reportUndo={eventId:e.id,itemId:j.id,items:clone([state.items.find(k=>k.id===j.id)]),firstProcessed:clone(state.firstProcessed)};
+ j.stage='unlisted';j.reason='登録済みYahoo!フリマ商品ページに商品がないため削除済みとして記録';j.deletedListing={eventId:e.id,at:e.at,url:e.url};j.reportPageEvidence=clone(e.pageEvidence);return s;
+}
 if(e.op==='hold'){if(e.flowVersion>=32&&e.saleState!=='shops_empty')j.reportPageEvidence=I.evidence(e.pageEvidence,j);if(e.flowVersion>=20&&e.url){ok(urlOK(e.url,j.platform),'保留の商品URLを確認してください');j.url=e.url;}s.reportUndo={eventId:e.id,itemId:j.id,items:clone(state.items.filter(k=>k.productId===j.productId)),firstProcessed:clone(state.firstProcessed)};ok(typeof e.reason==='string'&&e.reason.trim()&&e.reason.length<=300,'保留理由を入力してください');if(e.flowVersion>=18&&e.saleState==='customer_pending'){ok(e.confirmed===true&&urlOK(e.url,j.platform),'対応待ちの商品URLと確認が必要です');j.url=e.url;for(const k of s.items.filter(k=>k.productId===j.productId&&!['sold','owner','unlisted'].includes(k.stage))){k.stage='hold';k.reason='購入希望・値下げ依頼あり。オーナーへ引継ぎ済み。スタッフ作業終了。';}return s;}if(e.flowVersion>=16&&e.saleState==='shops_empty'){ok(e.confirmed===true,'Shops在庫を確認してください');recordStockChecks(s,j,e);for(const k of s.items.filter(k=>k.productId===j.productId&&!['sold','owner','unlisted'].includes(k.stage))){k.stage='hold';k.reason='Shops在庫なし';}return s;}if(e.flowVersion>=21&&e.saleState==='owner_reply_wait'){j.replyResume=clone(state.items.find(k=>k.id===j.id));j.replyWaiting=true;j.replyPriority=true;j.replyReported=false;}j.stage='hold';j.reason=e.reason;return s;}
 if(e.op==='sold'){s.reportUndo={eventId:e.id,itemId:j.id,items:clone(state.items.filter(k=>k.productId===j.productId)),firstProcessed:clone(state.firstProcessed)};if(e.flowVersion>=16){ok(urlOK(e.url,j.platform),'売却を確認した販路の商品URLを入力してください');j.url=e.url;}ok(e.confirmed===true,'売却状態を確認してください');for(const k of s.items.filter(k=>k.productId===j.productId)){k.stage=k.id===j.id?'sold':'hold';k.reason='この商品の売却報告あり。別販路は要確認';}return s;}
 if(e.op==='adopt'){
