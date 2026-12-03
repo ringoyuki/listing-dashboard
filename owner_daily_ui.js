@@ -82,4 +82,5 @@
   window.addEventListener('ry132-owner-work-rendered', () => {mount();if (opened) render();});
   window.addEventListener('ry-durable-external', (e) => {e = e.detail;if (e.key === D.KEY) {raw = DB.getItem(D.KEY);try {state = raw ? JSON.parse(raw) : D.empty();active = null;render();} catch {status.textContent = '候補データを再読み込みしてください';}}});
   await refreshCatalog();await syncCompleted();await window.RY132OwnerWork?.refresh();window.addEventListener('shared-csv-updated', async () => {await refreshCatalog();await syncCompleted();await window.RY132OwnerWork?.refresh();if (opened) render();});window.addEventListener('focus', async () => {await refreshCatalog();});updateButton();render();
+  window.OwnerDailyInbox?.start({D,db:DB,getState:()=>state,context:getContext,save,changed:()=>{updateButton();if(!opened)render();}});
 })();
