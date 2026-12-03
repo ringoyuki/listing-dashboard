@@ -167,7 +167,7 @@ if(['capacity_skip','capacity_pause','capacity_delete'].includes(e.op)){
  return s;
 }
 if(e.op==='listing_skip'){
- ok(e.flowVersion>=35&&j.platform==='yahoo_flea'&&j.stage==='list'&&e.confirmed===true,'Yahoo!フリマの新規出品だけスキップできます');
+ ok(e.flowVersion>=35&&j.platform==='yahoo_flea'&&(j.stage==='list'||e.flowVersion>=36&&e.saleState==='listing_skip'&&['wait','price'].includes(j.stage))&&e.confirmed===true,'Yahoo!フリマの新規出品だけスキップできます');
  ok(typeof e.reason==='string'&&e.reason.trim()&&e.reason.length<=300,'出品見送りの理由を確認してください');
  j.stage='unlisted';j.reason=e.reason.trim();j.listingSkipped={eventId:e.id,at:e.at,assignee:file.assignee,reason:j.reason};return s;
 }
