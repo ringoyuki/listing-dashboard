@@ -179,7 +179,7 @@
       let text = [head, '♦️' + dayLabel + timeLabel + 'で終了♦️', '',
         '✨' + fmt(normal) + '円 →【' + fmt(amount) + '円】✨',
         '✅終了後は' + fmt(normal) + '円に戻します', '',
-        '気になっていた方はこの機会に✨', '※追加のお値下げはご遠慮ください', '他でもセール中です。売り切れ次第、予告なく公開停止となります。ご了承ください。'].join('\n');
+        '気になっていた方はこの機会に✨', '他でもセール中です', '予告なく公開停止となる場合がありますのでご了承ください', '※追加のお値下げはご遠慮ください'].join('\n');
       if (j.platform === 'rakuma' && text.length > 140) text = text.replace('気になっていた方はこの機会に✨\n', '');
       if (j.platform === 'rakuma' && text.length > 140) throw Error('ラクマ用コメントが140文字を超えています。オーナーへ報告してください');
       return text;
