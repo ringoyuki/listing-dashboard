@@ -157,7 +157,6 @@
   function holdFields(parent, j) {const type = select('確認できない内容', [['', '選んでください'], ...HoldReasons.options(j.platform)], parent),memo = input('詳しい状況（その他は必須）', 'text', parent);return () => {if (!type.value) throw Error('確認できない内容を選んでください');if (type.value === 'other' && !memo.value.trim()) throw Error('何を確認できなかったか入力してください');const label = HoldReasons.options(j.platform).find((x) => x[0] === type.value)[1];return label + (memo.value.trim() ? '：' + memo.value.trim() : '');};}
   function displayDate(value) {const n = Date.parse(value);return Number.isFinite(n) ? new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(n) : '未確認';}function link(text, url, p) {const a = el('a', text, p);a.href = url;a.target = '_blank';a.rel = 'noopener noreferrer';a.addEventListener('click', (e) => {if (!a.classList.contains('search-button') || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;const now = performance.now();if (recentSearch?.url === a.href && now - recentSearch.at < 2000) {e.preventDefault();return;}recentSearch = {url: a.href, at: now};const label = a.textContent;a.textContent = '検索ページを開いています…';setTimeout(() => {if (a.isConnected) a.textContent = label;}, 2000);});return a;}function copy(text, p, label, previewLabel = 'コメント全文を見る') {const b = el('button', label, p);b.dataset.copyStep = '1';b.dataset.copyText = text;const pasteHint = /^\d+$/.test(text) ? el('small', data?.file.items.find((x) => x.id === selected)?.platform === 'mercari' ? '価格欄を右クリック → 貼り付け' : '価格欄で Ctrl＋V を押して貼り付け', p) : null;if (pasteHint) {pasteHint.hidden = true;pasteHint.className = 'paste-hint';}b.onclick = async () => {if (!csvReady()) {msg = '日付が変わりました。最新Shops CSVを読み込んでください';await render();return;}try {await navigator.clipboard.writeText(text);if (pasteHint) pasteHint.hidden = false;b.dataset.copied = '1';b.classList.add('copy-selected');b.textContent = '✓ ' + label;guideSteps();b.classList.remove('copy-flash');void b.offsetWidth;b.classList.add('copy-flash');b.onanimationend = () => b.classList.remove('copy-flash');} catch {const t = el('textarea', '', p);t.value = text;t.readOnly = true;t.select();msg = '選択した内容をコピーしてください。';$('message').textContent = msg;}};if (previewLabel && !/^\d+$/.test(text)) {const details = el('details', '', p);el('summary', previewLabel, details);el('p', text, details);}}
   const SALE_HEADERS = ['🔥先着1名様限定！特別セール🔥', '🔥気になっていた方へ！期間限定セール🔥', '🔥今がチャンス！特別価格にお値下げ中🔥', '🔥一点ものとの出会いに！期間限定の特別価格🔥', '🔥ゲリラ特別セール開始🔥'];
-  const NOTICE_HEADERS = ['🔥明日22時終了！先着1名様限定🔥', '🔥残り1日！特別セール終了間近🔥', '🔥特別価格は明日まで🔥', '🔥明日22時まで！お買い逃しなく🔥', '🔥まもなく終了！明日22時に元の価格へ戻します🔥'];
   function commentText(j, kind) {
     const request = j.saleMode === 'request',notice = kind === 'notice',now = Date.now();
     const base = notice ? j.salePrice : j.target,normal = notice ? j.normalPrice : j.before;
@@ -173,6 +172,17 @@
     const campaign = j.platform === 'mercari' && now >= Date.parse('2026-11-26T08:00:00+09:00') && now < Date.parse('2026-12-16T00:00:00+09:00');
     const seasonDay = new Date(now + 9 * 3600000).toISOString().slice(0, 10);
     const head = campaign ? '♠️超メルカリ市 開催記念セール♠️' : seasonDay >= '2026-12-16' && seasonDay < '2026-12-26' ? '🎄年末・クリスマスセール🎄' : seasonDay >= '2026-12-26' && seasonDay < '2027-01-01' ? '♠️年越しセール♠️' : seasonDay >= '2027-01-01' && seasonDay < '2027-01-08' ? '🎍新春セール🎍' : '♠️期間限定セール♠️';
+    if (notice && !request) {
+      const today = N.date(now), endDay = N.date(end - (midnight ? 1 : 0));
+      const dayLabel = endDay === today ? '本日' : endDay === N.date(now + 86400000) ? '明日' : (local.getUTCMonth() + 1) + '/' + local.getUTCDate() + ' ';
+      const timeLabel = (midnight ? '24' : local.getUTCHours()) + '時' + (!midnight && local.getUTCMinutes() ? local.getUTCMinutes() + '分' : '');
+      const text = [head, '♦️' + dayLabel + timeLabel + 'で終了♦️', '',
+        '✨' + fmt(normal) + '円 →【' + fmt(amount) + '円】✨',
+        '✅終了後は' + fmt(normal) + '円に戻します', '',
+        '気になっていた方はこの機会に✨', '※追加のお値下げはご遠慮ください'].join('\n');
+      if (j.platform === 'rakuma' && text.length > 140) throw Error('ラクマ用コメントが140文字を超えています。オーナーへ報告してください');
+      return text;
+    }
     let text;
     if (j.platform === 'rakuma') {
       text = [head, '♦️' + (notice ? noticeLabel : '先着1名様・') + deadline + 'まで♦️', '',
