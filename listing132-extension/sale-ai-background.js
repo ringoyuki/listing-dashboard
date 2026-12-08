@@ -1,4 +1,5 @@
 'use strict';
+importScripts('panel-visibility.js');
 importScripts('sale-ai-core.js','sale-ai-config.js');
 const RESULT='ry132_sale_ai_result:',PENDING='ry132_sale_ai_pending:',WORK='ry132_mercari_action_v2:';let serial=Promise.resolve();
 async function digest(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(v=>v.toString(16).padStart(2,'0')).join('');}

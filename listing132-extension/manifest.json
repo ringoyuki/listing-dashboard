@@ -1,0 +1,77 @@
+{
+  "manifest_version": 3,
+  "name": "出品管理132",
+  "version": "1.0.9",
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://jp.mercari.com/item/*",
+        "https://item.fril.jp/*",
+        "https://paypayfleamarket.yahoo.co.jp/*",
+        "https://jp.mercari.com/shops/product/*",
+        "https://mercari-shops.com/seller/shops/*/products/*",
+        "https://mercari-shops.com/products/*"
+      ],
+      "js": [
+        "panel-visibility.js",
+        "core.js",
+        "shops-price.js",
+        "sale-ai-core.js",
+        "sale-ai-ui.js",
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://ringoyuki.github.io/listing-dashboard/single-work.html*",
+        "https://jp.mercari.com/item/*",
+        "https://jp.mercari.com/sell/edit/*",
+        "https://item.fril.jp/*",
+        "https://paypayfleamarket.yahoo.co.jp/*",
+        "https://fril.jp/item/*/edit",
+        "https://fril.jp/item/new*",
+        "https://paypayfleamarket-sec.yahoo.co.jp/item/add*"
+      ],
+      "js": [
+        "panel-visibility.js",
+        "sale-ai-core.js",
+        "work-action.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://n-k6z7kdzj57p6jhvfye6h2ncrrahbolozwo36gni-0lu-script.googleusercontent.com/*"
+      ],
+      "js": [
+        "sale-ai-relay.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "出品管理132",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "sale-ai-background.js"
+  }
+}
