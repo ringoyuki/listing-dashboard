@@ -4,6 +4,7 @@ const BASE='http://127.0.0.1:17321',ENABLED='ry_owner_inbox_enabled_v1';
 function plan(D,state,packet,context,now=Date.now()){
  if(!packet||!/^[a-f0-9]{64}$/.test(packet.id))throw Error('候補の識別情報が不正です');
  const feed=D.validate(packet.feed,now);
+ if(feed.requiresOwnerCoordination&&(!context?.coordinationReady||feed.items.some(c=>!context.ownerProductIds?.includes(c.shopProductId))))throw Error('担当情報の反映待ちです。候補は受取箱に保持しています');
  const old=state.inboxReceipts?.[packet.id];if(old)return {next:state,receipt:old};
  if(!Array.isArray(context?.records)||!context.records.some(r=>r.role==='OWNER'))throw Error('オーナーの作業履歴を読み込んでから自動受取します');
  const next=JSON.parse(JSON.stringify(state)),items=[],skipped=[];
@@ -11,8 +12,8 @@ function plan(D,state,packet,context,now=Date.now()){
  const same=(a,b)=>a.code===b.code||a.shopProductId===b.shopProductId||a.listingId===b.listingId;
  for(const c of feed.items){
   const assigned=context.records.find(r=>r.role!=='OWNER'&&r.items.some(j=>j.code===c.code||j.productId===c.shopProductId||D.itemId(j.url)===c.listingId));
-  const h=D.history(c,context);
-  const reason=assigned?assigned.role+'さん担当':seen.some(x=>same(c,x))?'受取済み':c.status!=='available'?'販売中ではありません':h.blocked||'';
+  const h=D.history(c,context,now);
+  const reason=assigned&&!context.ownerProductIds?.includes(c.shopProductId)?assigned.role+'さん担当':seen.some(x=>same(c,x))?'受取済み':c.status!=='available'?'販売中ではありません':context.ownerProductIds?.includes(c.shopProductId)?'':h.blocked||'';
   if(reason)skipped.push({code:c.code,reason});else items.push(c);
  }
  if(items.length){
@@ -40,7 +41,7 @@ function start(api){
   if(!manual&&document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))return;
   busy=true;button.disabled=true;
   try{
-   const payload=await request('/v1/inbox');
+   const payload=await request('/v1/inbox?client=2');
    if(payload.protocol!=='ry-private-inbox-v1'||!Array.isArray(payload.packets))throw Error('受取箱の形式が違います');
    if(!enabled){localStorage.setItem(ENABLED,'1');if(localStorage.getItem(ENABLED)!=='1')throw Error('接続設定を保存できません');enabled=true;}
    let received=0,excluded=0;
@@ -48,7 +49,9 @@ function start(api){
     if(window.RY132Saving||document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))break;
     window.RY132Saving=true;
     try{
-     const result=plan(api.D,api.getState(),packet,api.context());
+     await OwnerResponsibility.prepare(packet.feed.items);await OwnerResponsibility.refresh();
+     const base=api.context(),context={...base,...OwnerResponsibility.context([...base.records.flatMap(r=>r.items),...packet.feed.items])};
+     const result=plan(api.D,api.getState(),packet,context);
      if(result.next!==api.getState())await api.save(result.next);
      // save() performs the durable readback; ACK is never sent before it succeeds.
      await request('/v1/receipt',{method:'POST',headers:{'Content-Type':'application/json','X-RY-Inbox':payload.token},body:JSON.stringify(result.receipt)});

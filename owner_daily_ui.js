@@ -3,17 +3,18 @@
   if (!window.RY132OwnerWork) await new Promise((r) => window.addEventListener('ry132-owner-api-ready', r, { once: true }));
   const D = OwnerDaily;let raw = DB.getItem(D.KEY),state,opened = q.get('daily') === '1',active = null,reviewKey = null;
   try {state = raw ? JSON.parse(raw) : D.empty();if (state.format !== D.FORMAT) throw Error('形式不一致');} catch {return;}
+  await OwnerResponsibility.prepare(D.queue(state).map(r=>r.c));try{await OwnerResponsibility.refresh();}catch{}
   const el = (tag, text, parent) => {const n = document.createElement(tag);n.textContent = text || '';if (parent) parent.append(n);return n;};
   const section = el('section', '');section.id = 'owner-daily';section.hidden = !opened;
   document.getElementById('nav').before(section);
   const status = el('p', '', section);status.setAttribute('role', 'status');
   async function save(next) {if (DB.getItem(D.KEY) !== raw) throw Error('別画面で更新されました。再読み込みしてください');const out = JSON.stringify(next);await DB.setItem(D.KEY, out, raw);if (DB.getItem(D.KEY) !== out) throw Error('保存を確認できません');raw = out;state = next;}
-  function button(text, fn, parent, disabled = false) {const b = el('button', text, parent);b.disabled = disabled;b.onclick = async () => {if (window.RY132Saving) return;window.RY132Saving = true;b.disabled = true;try {await fn(b);} catch (e) {status.textContent = e.message;status.style.color = '#ffb4b4';} finally {window.RY132Saving = false;if (b.isConnected) b.disabled = disabled;}};return b;}
+  function button(text, fn, parent, disabled = false) {const b = el('button', text, parent);b.disabled = disabled;b.onclick = async () => {if (window.RY132Saving) return;window.RY132Saving = true;b.disabled = true;try {if(b.closest('.daily-card')&&active&&!active.completed){await OwnerResponsibility.assertOwner(active.c);const check=D.proposal(active.c,getContext());if(check.blocked&&!b.textContent.includes('販売中・商談なし')&&!b.textContent.includes('開催中のセールを引き継ぐ'))throw Error(check.blocked);}await fn(b);} catch (e) {status.textContent = e.message;status.style.color = '#ffb4b4';} finally {window.RY132Saving = false;if (b.isConnected) b.disabled = disabled;}};return b;}
   function link(text, url, p) {const a = el('a', text, p);a.href = url;a.target = '_blank';a.rel = 'noopener noreferrer';a.className = 'daily-link';return a;}
   function copy(text, label, p, disabled) {return button(label, async (b) => {await navigator.clipboard.writeText(text);const old = b.textContent;b.textContent = '✓ コピーしました';b.classList.remove('daily-flash');void b.offsetWidth;b.classList.add('daily-flash');status.textContent = 'コピーしました。商品の価格変更・投稿は商品ページで行ってください。';setTimeout(() => {if (b.isConnected) b.textContent = old;}, 1100);}, p, disabled);}
   let sharedCatalog = null,sharedDay = null,sharedRevision = null,csvBlocked = false;
   async function refreshCatalog() {try {const r = await SharedShopsCsv.read();if (!r || OwnerDaily.day(Date.parse(r.importedAt)) !== OwnerDaily.day(Date.now())) {sharedCatalog = null;sharedDay = null;return;}if (r.revision !== sharedRevision) {sharedCatalog = SingleWork.csv(SingleWork.empty(), r.text, r.name, Date.now()).catalog;sharedRevision = r.revision;}sharedDay = OwnerDaily.day(Date.parse(r.importedAt));} catch {sharedCatalog = null;sharedDay = null;}if (opened && csvBlocked && sharedCatalog && sharedDay === D.day(Date.now()) && !document.activeElement?.matches('input,textarea,select,[contenteditable=true]')) render();}
-  function getContext() {const c = window.RY132OwnerWork?.context() || { records: [], catalog: [] };return sharedCatalog ? { ...c, catalog: sharedCatalog, csvDay: sharedDay } : c;}
+  function getContext() {const base = window.RY132OwnerWork?.context() || { records: [], catalog: [] };const c={...base,...OwnerResponsibility.context([...base.records.flatMap(r=>r.items),...rows().map(r=>r.c)])};return sharedCatalog ? { ...c, catalog: sharedCatalog, csvDay: sharedDay } : c;}
   function rows() {return D.queue(state);}
   function linked(r, context = getContext()) {return context.records.filter((x) => x.role === 'OWNER').flatMap((x) => x.items).find((j) => j.pinpointKey === r.key);}
   let syncing = false,syncError = '';
@@ -28,10 +29,17 @@
     csvBlocked = false;section.replaceChildren();el('h2', 'ピンポイントセール｜オーナー専用', section);section.append(status);status.textContent = syncError;if (syncError) status.style.color = '#ffb4b4';
     const all = rows(),pending = all.filter((r) => !r.completed),done = all.filter((r) => r.completed),today = D.day(Date.now());
     active = reviewKey && done.find((r) => r.key === reviewKey) || pending.find((r) => r.key === active?.key) || pending[0] || null;
-    el('p', '未実施 ' + pending.length + '件 ／ 今日追加 ' + all.filter((r) => r.date === today).length + '件', section).className = 'daily-summary';
-    const context = getContext(),follow = done.map((r) => ({ r, j: linked(r, context) })).filter((x) => x.j?.stage === 'active');
+    el('p','候補に入れた商品は、実施済みも含め、終了後の再確認までオーナーが担当します。',section);el('p', '未実施 ' + pending.length + '件 ／ 今日追加 ' + all.filter((r) => r.date === today).length + '件', section).className = 'daily-summary';
+    const context = getContext(),follow = done.map((r) => ({ r, j: linked(r, context) })).filter((x) => x.j);
     if (follow.length) {
       const schedule = follow.map(({r,j}) => {
+        
+        if(j.stage!=='active'){
+          const closed=['sold','unlisted','reincarnating'].includes(j.stage),next=j.dueAt?D.day(Date.parse(j.dueAt)):today;
+          const due=!closed&&Date.now()>=Date.parse(j.dueAt||0);
+          const task=closed?'対応終了':j.saleFinished&&!due?'終了済み・次回確認待ち':j.stage==='sale'?'2回目のセール確認':j.stage==='owner'?'次の販売方針を確認':'販売状況・次の対応を確認';
+          return {r,j,due,task,date:closed?'':next,end:'',expired:false,closed};
+        }
         const notice = NormalSales.pinpointNoticeDate(j),end = D.day(Date.parse(j.endAt)),expired = Date.now() >= Date.parse(j.endAt);
         const due = expired || !j.announced && (j.rescheduledSale || today >= notice);
         const task = expired ? '終了・価格復帰' : j.announced ? '終了処理' : j.rescheduledSale ? '変更後のコメント' : today > notice ? '前日告知の確認' : '終了前日コメント';
@@ -40,14 +48,14 @@
       const short = date => date.slice(0,4) === today.slice(0,4) ? Number(date.slice(5,7)) + '/' + Number(date.slice(8)) : date;
       if(!pending.length&&!schedule.some(x=>x.due))el('p','今するピンポイント作業はありません。',section).className='daily-clear';
       for (const due of [true,false]) {
-        const group = schedule.filter(x=>x.due===due);if(!group.length)continue;
+        const group = schedule.filter(x=>!x.closed&&x.due===due);if(!group.length)continue;
         const area = el(due?'div':'details','',section);area.className='daily-schedule'+(due?' is-due':'');
         el(due?'h3':'summary',(due?'対応が必要':'後日の予定（今日は操作不要）')+'（'+group.length+'件）',area);
         const wrap=el('div','',area);wrap.className='daily-table-wrap';const table=el('table','',wrap);
         const head=el('tr','',el('thead','',table));for(const text of ['商品','次の作業','予定日',''])el('th',text,head).scope='col';
         const body=el('tbody','',table);
         for(const x of group){const tr=el('tr','',body),product=el('td','',tr);el('strong',x.r.c.code,product);const title=el('span',x.r.c.title,product);title.className='daily-product-title';title.title=x.r.c.title;
-          const task=el('td','',tr);el('span',x.task,task);if(!x.expired&&!x.j.announced)el('small','終了処理 '+short(x.end),task);if(x.j.announced)el('small','前日告知済み',task);
+          const task=el('td','',tr);el('span',x.task,task);if(x.j.stage==='active'&&!x.expired&&!x.j.announced)el('small','終了処理 '+short(x.end),task);if(x.j.stage==='active'&&x.j.announced)el('small','前日告知済み',task);
           el('td',x.date===today?'今日':short(x.date),tr).className='daily-date';const controls=el('td','',tr);const b=button(due?'作業を開く':'詳細',async()=>await openNormal(x.j.id),controls);b.setAttribute('aria-label',x.r.c.code+' '+(due?'作業を開く':'詳細'));}
       }
     }
@@ -56,10 +64,10 @@
     const workspace = el('div', '', section);workspace.className = 'daily-workspace';workspace.hidden = !pending.length && !active;const cards = el('div', '', workspace);cards.className = 'daily-tabs';cards.setAttribute('aria-label', '未実施の商品一覧');
     for (const r of pending) {const b = button('', () => {reviewKey = null;active = r;render();}, cards);el('strong', r.c.code, b);el('span', r.c.title, b);el('small', r.date + ' ／ 未実施', b);b.setAttribute('aria-pressed', String(active?.key === r.key));}
     if (active) card(active, workspace, context);
-    if (done.length) {const details = el('details', '', section);el('summary', '実施済み（' + done.length + '件）', details);for (const r of done.slice().reverse()) {const line = el('div', r.date + ' ' + r.c.code + ' ', details);button('未実施へ戻す', async () => await undo(r), line);}}
+    if (done.length) {const details = el('details', '', section);el('summary', 'セール実施履歴（' + done.length + '件）', details);for (const r of done.slice().reverse()) {const line = el('div', r.date + ' ' + r.c.code + ' ', details);const j=linked(r,context);el('span',j?.saleFinished?'終了記録済み':j?.stage==='active'?'セール中':'記録あり',line);if(j)button('記録・次の作業を見る',async()=>await openNormal(j.id),line);}}
     const intake = el('details', '', section);el('summary', '手動受け取り・バックアップ', intake);el('p', '毎朝の取り込み用。普段は操作不要です。', intake);
     const input = el('textarea', '', intake);input.setAttribute('aria-label', '今日の候補データ');input.rows = 3;input.style.width = '95%';
-    button('候補を受け取る', async () => {const feed = JSON.parse(input.value);const before = rows().length;await save(D.merge(state, feed));active = null;render();status.textContent = '受け取り・保存確認済み。新規 ' + (rows().length - before) + '件（重複は追加しません）。';updateButton();}, intake);
+    button('候補を受け取る', async () => {const feed = JSON.parse(input.value);await OwnerResponsibility.prepare(feed.items||[]);await OwnerResponsibility.refresh(true);if(feed.items.some(c=>!OwnerResponsibility.owned(c)))throw Error('スタッフ側の作業停止を準備してから受け取ります');const before = rows().length;await save(D.merge(state, feed));active = null;render();status.textContent = '受け取り・保存確認済み。新規 ' + (rows().length - before) + '件（重複は追加しません）。';updateButton();}, intake);
     button('候補と下書きを保存', () => {const a = document.createElement('a');a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));a.download = 'オーナー候補_' + D.day(Date.now()) + '.json';a.click();setTimeout(() => URL.revokeObjectURL(a.href), 1000);}, intake);
     mount();
   }
@@ -69,14 +77,18 @@
     const links = el('div', '', box);link('Shops管理画面 ↗', 'https://mercari-shops.com/seller/shops/qWn7JdhbsaotJpySx9NmFF/products/' + encodeURIComponent(c.shopProductId), links);link('登録済み商品ページ ↗', c.url, links);
     el('p', '個人メルカリ ' + c.currentPrice.toLocaleString() + '円 ／ いいね ' + c.likes + '件', box);
     el('small', '候補 ' + date + ' ／ 確認 ' + new Date(c.checkedAt).toLocaleString('ja-JP'), box);
-    if (r.completed) {const rec = r.completed,plan = state.drafts[key];el('h3', '実施済みの記録', box);el('p', '開始時の記録：価格 ' + Number(rec.price || plan?.price || 0).toLocaleString() + '円 ／ 終了 ' + (rec.endDate || plan?.endDate || '未記録') + ' 24時', box);el('p', '保存 ' + new Date(rec.at).toLocaleString('ja-JP'), box);const j = linked(r, context);if (j) {el('p', '終了予定は通常作業に連動しています。終了前日の告知、終了後の価格復帰・コメント削除はこちらで行います。', box);button('終了予定・通常作業を開く', async () => await openNormal(j.id), box);} else el('p', syncError || '終了予定を登録中です。', box);button('記録を取り消してやり直す', async () => await undo(r), box);return;}
+    if (r.completed) {const rec = r.completed,plan = state.drafts[key];el('h3', '実施済みの記録', box);el('p', '開始時の記録：価格 ' + Number(rec.price || plan?.price || 0).toLocaleString() + '円 ／ 終了 ' + (rec.endDate || plan?.endDate || '未記録') + ' 24時', box);el('p', '保存 ' + new Date(rec.at).toLocaleString('ja-JP'), box);const j = linked(r, context);if (j) {el('p', 'この商品は最後までオーナー担当です。告知・終了処理・終了後の再確認はオーナーの通常作業に連動しています。', box);button('終了予定・通常作業を開く', async () => await openNormal(j.id), box);} else el('p', syncError || '終了予定を登録中です。', box);if(j?.stage==='active'&&j.lastEventId===j.lastCompleted?.id)button('開始記録を取り消してやり直す', async () => await undo(r), box);return;}
     const why = el('details', '', box);el('summary', '選んだ理由', why);el('p', c.reason, why);link('候補シート ↗', r.source, why);
-    if (p.j) button('この商品の通常作業を開く', async () => await openNormal(p.j.id), box);
-    if (D.day(Date.parse(c.checkedAt)) !== D.day(now)) {
+    if (p.j&&!p.fromStaff) button('この商品の通常作業を開く', async () => await openNormal(p.j.id), box);
+    if (p.priorSaleCheck&&p.blocked || D.day(Date.parse(c.checkedAt)) !== D.day(now)) {
       const check = el('div', '', box);el('p', '商品ページを開いて、現在価格・いいねを確認してください。', check);
       const pl = el('label', '現在価格（円）', check),pr = el('input', '', pl);pr.type = 'number';pr.value = c.currentPrice;pr.setAttribute('aria-label', '再確認の現在価格');
       const ll = el('label', 'いいね数', check),lk = el('input', '', ll);lk.type = 'number';lk.value = c.likes;lk.setAttribute('aria-label', '再確認のいいね数');
-      button('販売中・商談なしを確認して保存', async () => {await save(D.reconfirm(state, key, Number(pr.value), Number(lk.value)));render();status.textContent = '現在価格を保存しました。期限切れの下書きは新しい終了日の案に更新しました。';}, check);
+      button(p.priorSaleCheck?'前回の価格復帰・コメント削除済み、販売中・商談なしを確認して保存':'販売中・商談なしを確認して保存', async () => {await save(D.reconfirm(state, key, Number(pr.value), Number(lk.value),Date.now(),!!p.priorSaleCheck));render();status.textContent = '現在価格を保存しました。期限切れの下書きは新しい終了日の案に更新しました。';}, check);
+    }
+    if(p.fromStaff&&p.j?.stage==='active'&&!p.priorSaleCheck){
+      el('p','スタッフの開催中セールを、同じ価格・期限・回数でオーナーへ引き継げます。新しい値下げやコメント投稿は行いません。',box);
+      button('開催中のセールを引き継ぐ',async()=>{await save(D.adoptExisting(state,key,p.j));await syncCompleted();await window.RY132OwnerWork.refresh();render();},box);
     }
     if (p.blocked) {csvBlocked = /CSV|Shops在庫/.test(p.blocked);el('p', p.blocked, box).style.color = '#ffb4b4';return;}
     const d = stored || { price: p.amount, endDate: p.endDate, confirmed: false, basePrice: c.currentPrice, confirmedDay: null };
@@ -92,7 +104,7 @@
     copy(text, 'セールコメントをコピー', controls, false);
     for (const field of [amount, end]) field.addEventListener('input', () => {for (const b of controls.querySelectorAll('button')) b.disabled = true;status.textContent = '金額・期限を保存すると、コピーする文面も更新されます。';});
     el('p', '価格変更・コメント投稿が終わったら、下のボタンで次の商品へ進みます。', box).className = 'daily-note';
-    button('実施済みを保存して次へ', async () => {const d = { price: Number(amount.value), endDate: end.value, round: p.round || 0 };const pending = rows().filter((x) => !x.completed),i = pending.findIndex((x) => x.key === r.key);await save(D.finish(state, key, d));await syncCompleted();await window.RY132OwnerWork.refresh();reviewKey = null;active = pending[i + 1] || pending.find((x) => x.key !== r.key) || null;render();status.textContent = syncError || c.code + ' を実施済みに保存し、終了予定を通常作業へ登録しました。';section.scrollIntoView({ block: 'start' });}, box).className = 'daily-finish';
+    button('実施済みを保存して次へ', async () => {const latest=D.proposal(c,getContext());if(latest.blocked)throw Error(latest.blocked);const d = { price: Number(amount.value), endDate: end.value, round: latest.round || 0 };const pending = rows().filter((x) => !x.completed),i = pending.findIndex((x) => x.key === r.key);await save(D.finish(state, key, d));await syncCompleted();await window.RY132OwnerWork.refresh();reviewKey = null;active = pending[i + 1] || pending.find((x) => x.key !== r.key) || null;render();status.textContent = syncError || c.code + ' を実施済みに保存し、終了予定を通常作業へ登録しました。';section.scrollIntoView({ block: 'start' });}, box).className = 'daily-finish';
     const preview = el('details', '', box);el('summary', 'コメントを見る', preview);el('pre', text, preview).style.cssText = 'white-space:pre-wrap;font:inherit;overflow-wrap:anywhere';
     el('p', '実施前に、現在価格・過去のセール回数・商談の有無を商品ページと通常作業で確認してください。コメントは上の価格へ変更した後に投稿します。', box).className = 'daily-note';
     el('small', '実施済みを保存すると、終了前日の告知と、終了後の価格復帰・コメント削除が通常作業に登録されます。', box);
