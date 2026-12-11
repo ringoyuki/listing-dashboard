@@ -150,7 +150,7 @@ function updateMarketReference(s,e){
  const j=s.items.find(j=>j.id===e.itemId);if(j?.platform!=='mercari')return;
  if(['sold','hold','unlisted','reincarnating'].includes(j.stage)){delete j.marketReference;return;}
  let normal=null,current=null;
- if(e.op==='inspect'&&e.saleState==='selling'&&e.commentStatus==='none'){normal=e.currentPrice;current=e.currentPrice;}
+ if(e.op==='inspect'&&e.saleState==='selling'&&e.commentStatus==='none'||e.op==='owner_choice'&&['sale','price'].includes(e.decision)){normal=e.currentPrice;current=e.currentPrice;}
  if(['execute','correct'].includes(e.op)){
   if(j.stage==='active'){normal=j.saleMode==='request'?j.salePrice:j.normalPrice;current=j.salePrice;}
   else if(['price','list'].includes(j.lastCompleted?.kind)){normal=e.price;current=e.price;}
