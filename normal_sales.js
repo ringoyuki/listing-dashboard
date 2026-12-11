@@ -102,6 +102,7 @@ function recordStockChecks(s,j,e){
  for(const k of s.items.filter(k=>k.productId===j.productId)){k.stockChecks=clone(rows);k.stockCheckedAt=e.at;}
 }
 
+// Reuse already replayed legacy prices across days; never replay or fetch inside a price comparison.
 function crossPriceBasis(s,j,at){
  const c=product(s,j),matches=s.items.filter(m=>m.platform==='mercari'&&m.productId===j.productId&&m.code===j.code&&!m.identityRetired);
  if(matches.length!==1)return null;
@@ -110,9 +111,9 @@ function crossPriceBasis(s,j,at){
  if(m.stage==='unlisted')source='メルカリ未出品の記録';
  else if(m.stage==='active'&&price(m.normalPrice)&&price(m.salePrice)){normal=m.saleMode==='request'?m.salePrice:m.normalPrice;current=m.salePrice;source='メルカリの開催中セール記録';}
  else if(m.marketReference&&Number.isFinite(Date.parse(m.marketReference.at))&&Date.parse(m.marketReference.at)<=at){normal=m.marketReference.normal;current=m.marketReference.current;source='メルカリの最新確認・変更記録';}
- else if(['price','sale'].includes(m.stage)&&date(Date.parse(m.planAt))===date(at)&&price(m.before)){normal=m.before;current=m.before;source='本日のメルカリ確認価格';}
- else if(m.stage==='wait'&&m.lastCompleted?.kind==='price'&&date(Date.parse(m.lastCompleted.correctedAt||m.lastCompleted.at))===date(at)&&price(m.lastCompleted.price)){normal=m.lastCompleted.price;current=m.lastCompleted.price;source='本日のメルカリ変更済み価格';}
- else if(m.saleFinished&&['wait','owner'].includes(m.stage)&&date(Date.parse(m.dueAt)-7*DAY)===date(at)&&price(m.normalPrice)){normal=m.normalPrice;current=m.normalPrice;source='本日のメルカリ価格復帰記録';}
+ else if(['price','sale'].includes(m.stage)&&Date.parse(m.planAt)<=at&&price(m.before)){normal=m.before;current=m.before;source='記録済みのメルカリ確認価格';}
+ else if(m.stage==='wait'&&['price','list'].includes(m.lastCompleted?.kind)&&Date.parse(m.lastCompleted.correctedAt||m.lastCompleted.at)<=at&&price(m.lastCompleted.price)){normal=m.lastCompleted.price;current=m.lastCompleted.price;source='記録済みのメルカリ実施価格';}
+ else if(m.saleFinished&&['wait','owner'].includes(m.stage)&&Date.parse(m.dueAt)-7*DAY<=at&&price(m.normalPrice)){normal=m.saleMode==='request'?m.salePrice:m.normalPrice;current=normal;source='記録済みのメルカリ終了処理価格';}
  else return null;
  if(m.stage!=='unlisted'&&(!price(normal)||!price(current)))return null;
  const shopsNormal=B.basis(j.productId,at)??c.price;
