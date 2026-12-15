@@ -1,4 +1,4 @@
-(async () => {'use strict';await RYDurableStorage.ready;const DB = RYDurableStorage;await (window.OwnerEntryReady || Promise.resolve());if (new URL(location.href).searchParams.get('normal') !== '1') return;const params = new URL(location.href).searchParams,worker = params.get('worker'),owner = params.get('owner') === '1';if(window.NormalSales?.release!=='20261216-shops-when-unlisted'){
+(async () => {'use strict';await RYDurableStorage.ready;const DB = RYDurableStorage;await (window.OwnerEntryReady || Promise.resolve());if (new URL(location.href).searchParams.get('normal') !== '1') return;const params = new URL(location.href).searchParams,worker = params.get('worker'),owner = params.get('owner') === '1';if(window.NormalSales?.release!=='20261216-work-resume'){
    const warning=document.createElement('p');warning.textContent='読み込み版が一致しません。Ctrl＋Shift＋R で画面を更新してください。';warning.setAttribute('role','alert');document.body.prepend(warning);return;
   }
   const N = NormalSales,KEY = 'ry_normal_sales_v1' + (['A', 'B', 'OWNER'].includes(worker) ? '_' + (owner ? 'owner_' : 'staff_') + worker : ''),P = { mercari: 'メルカリ', rakuma: 'ラクマ', yahoo_flea: 'Yahoo!フリマ' };let recovery = null;let taskFilter = 'all';let reviewing = null;let data = null,msg = '',selected = null,editing = null,ending = false,mode = owner ? 'owner' : 'staff',fault = false,pendingCsv = null,pendingSharedCsv = null;const $ = (x) => document.getElementById(x),el = (t, v, p) => {const n = document.createElement(t);n.textContent = v || '';if (p) p.append(n);return n;};function button(t, fn, p, disabled = false) {const b = el('button', t, p);b.disabled = disabled || fault;b.onclick = async () => {if (window.RY132Saving) return;window.RY132Saving = true;b.disabled = true;const draft = snapshot();let error = '';try {if(b.closest('#detail'))await staffGate([selected]);await fn();} catch (e) {error = msg = e.message;restoreDraft = draft;}window.RY132Saving = false;await render();if (error) {const note = el('p', error, $('detail'));note.setAttribute('role', 'alert');note.style.cssText = 'color:#ff8a8a;font-weight:bold';note.scrollIntoView({ block: 'nearest' });}};return b;}function input(t, type, p) {const l = el('label', t, p),n = el('input', '', l);n.type = type;n.setAttribute('aria-label', t);return n;}function select(t, opts, p) {const l = el('label', t, p),n = el('select', '', l);n.setAttribute('aria-label', t);for (const [v, s] of opts) {const o = el('option', s, n);o.value = v;}return n;}
@@ -120,6 +120,135 @@
   }
   function manualAddedIds(file) {const ids = new Set();for (let f = file; f?.carry; f = f.carry.file) {const prior = new Set(f.carry.file.items.map((j) => j.id));const added = f.items.filter((j) => !prior.has(j.id));if (added.length === 3 && new Set(added.map((j) => j.productId)).size === 1 && added.every((j) => j.historyRef === 'owner-manual-shops')) for (const j of added) ids.add(j.id);}return ids;}
   const updateText='更新があります。新しい作業は始めず、一時保存して再読み込みしてください。';
+  // Small, per-operation checkpoint. It precedes the clipboard write, never
+  // contributes to payroll and is cleared only after read-back or explicit reset.
+  const progressPrefix=()=>['ry132-work-v1',KEY,data.file.receiptId,''].join('|');
+  const progressKey=j=>progressPrefix()+j.id;
+  let liveCopy=null;
+  function pendingWork(j){
+    if(!data||!j)return null;
+    let raw;
+    try{raw=localStorage.getItem(progressKey(j));if(!raw)return null;
+      const w=JSON.parse(raw);
+      if(!w?.info||w.info.itemId!==j.id||w.receipt!==data.file.receiptId)throw Error();
+      if(j.lastCompleted?.id===j.lastEventId&&j.lastCompleted?.id!==w.info.planId&&
+        Date.parse(j.lastCompleted?.at)>=Date.parse(w.info.startedAt))return null;
+      return w;
+    }catch{return {invalid:true};}
+  }
+  function writeProgress(j,w){
+    const key=progressKey(j),raw=JSON.stringify(w);
+    try{localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw Error();}
+    catch{throw Error('中断用の保存に失敗しました。コピーせずに停止しました。保存容量を確認してください。');}
+  }
+  function removeWork(j,w){
+    if(!w||w.invalid)return;
+    try{const key=progressKey(j);if(localStorage.getItem(key)===JSON.stringify(w))localStorage.removeItem(key);}catch{}
+    liveCopy=null;
+  }
+  function beforeClipboard(j,text,b){
+    if(!['price','sale','list','active'].includes(j.stage))return;
+    const now=Date.now(),s=currentState(),prior=pendingWork(j);
+    if(prior&&(prior.invalid||prior.nonce!==liveCopy&&prior.nonce!==b.dataset.resumeCopy))throw Error('作業を再開する前に商品ページを確認してください。');
+    const amount=/^\d+$/.test(text),kind=amount?'amount':j.stage==='list'?'listing':'comment';
+    if(prior?.partial===kind)throw Error('この作業は実施済みです。繰り返さないでください。');
+    const w=prior||{receipt:data.file.receiptId,nonce:crypto.randomUUID(),version:N.release,info:N.startWork(s,j,now,data.file,data.events),amount:false,comment:false};
+    if(!w.info)throw Error('作業予定が変わりました。もう一度確認してください。');
+    if(prior)N.checkWork(s,j,w.info,now);
+    if(amount&&Number(text)!==w.info.target)throw Error('対象金額が一致しません。');
+    w[kind]=true;writeProgress(j,w);liveCopy=w.nonce;
+  }
+  function openWorkList(rows){
+    const ids=new Set();
+    try{const prefix=progressPrefix();for(const key of Object.keys(localStorage)){
+      if(!key.startsWith(prefix))continue;
+      const j=rows.find(x=>x.id===key.slice(prefix.length));
+      if(j&&['price','sale','list','active'].includes(j.stage)&&!['identity_check','owner_pinpoint','sold_elsewhere'].includes(j.task)&&pendingWork(j))ids.add(j.id);
+    }}catch{}
+    if(ids.size)button('中断した作業を確認（'+ids.size+'件）',()=>{
+      taskFilter='all';selected=ids.values().next().value;editing=reviewing=null;
+    },$('nav'));
+    return ids;
+  }
+  function progressPanel(s,j,box){
+    if(!['price','sale','list','active'].includes(j.stage)||['identity_check','owner_pinpoint','sold_elsewhere'].includes(j.task)||j.identityRetired)return false;
+    const w=pendingWork(j);if(!w)return false;
+    const a=w.info,now=Date.now(),task=a?.task;
+    const safe=fn=>{try{fn();return true;}catch(e){el('p',e.message,box).className='notice';return false;}};
+    el('h3','中断した作業を確認',box).dataset.recovering='1';
+    el('p','再変更・再投稿の前に、商品ページで実際の状態を確認してください。コピーだけなら未実施です。',box).className='notice';
+    productPageLink(j,box,'商品ページを確認 ↗');
+    const hold=()=>{
+      const reason='中断作業の確認依頼。'+(w.partial==='comment'?'コメント投稿のみ確認。':w.partial==='amount'?'価格変更のみ確認。':'実施状況・金額・商談の確認が必要。')+'追加の変更はしていません。';
+      let proof;
+      if(!N.identityPageURL(j.url,j.platform))proof=reportPageForm(box,j);
+      button('不明・金額違い・商談中は保留してオーナーへ',async()=>{
+        const evidence=proof?proof():{status:'page',url:j.url};
+        await apply({op:'hold',itemId:j.id,saleState:'owner_reply_wait',reason,url:evidence.url||'',pageEvidence:evidence});
+      },box);
+    };
+    if(w.invalid||!safe(()=>N.checkWork(s,j,a,now))){hold();return true;}
+    const fmt=v=>Number.isInteger(v)?v.toLocaleString('ja-JP')+'円':'';
+    const priceText=(a.before&&task!=='announce'?fmt(a.before)+' → ':'')+fmt(a.target);
+    const label={price:'価格変更',sale:'セール開始',restore:'価格復帰・コメント削除',list:'新規出品',announce:'告知コメント'}[task];
+    el('strong',label+'　'+priceText,box);
+    if(a.endAt)el('p','確認するセール期限　'+SaleTiming.endInfo(a.endAt).label,box);
+    const matches=()=>{const latest=pendingWork(j);if(w.nonce!==latest?.nonce||w.partial!==latest?.partial||DB.getItem(KEY)!==storedRaw||syncingCsv)throw Error('保存内容が変わりました。再読み込みしてください。');};
+    let valid=true;
+    try{
+      if(N.date(Date.parse(a.startedAt))!==N.date(now)||j.task!==task)valid=false;
+      if(j.priceAlignKind)N.validateAlignment(s,j,now);
+      if(currentComparison(s,j)?.changed)valid=false;
+      if(j.ownerNext)N.validateOwnerNext(s,j,now,data.file);
+    }catch{valid=false;}
+    if(!valid)el('p','日付または比較条件が変わりました。以前の指示で新しい変更はしないでください。',box).className='notice';
+    if(!w.partial)button('未実施・最新条件でやり直す',async()=>{
+      matches();if(window.ryNormalUpdateRequired)throw Error(updateText);
+      if(!confirm('価格変更・投稿・削除・出品をしていないことを商品ページで確認しましたか？'))return;
+      const plan=(j.platform==='rakuma'||j.priceAlignKind)&&['price','sale'].includes(task)&&j.task===task&&N.date(Date.parse(a.startedAt))===N.date(Date.now())?
+        (()=>{try{return currentComparison(s,j);}catch{return null;}})():null;
+      if(plan?.changed&&!plan.thresholdChanged){
+        const {id,at,manualMercari,...event}=plan.prior;
+        if(plan.manual)event.manualMercari=plan.manual;
+        await apply(event);
+      }else if(!valid&&['sale','price','list'].includes(task)&&!j.ownerNext)editing=j.id;
+      removeWork(j,w);remember(j,null);
+    },box);
+    const two=task==='sale'||task==='restore';
+    if(two){
+      const partial=kind=>async()=>{
+        matches();if(!confirm((kind==='amount'?'価格変更':task==='restore'?'コメント削除':'コメント投稿')+'だけが済んでいますか？'))return;
+        writeProgress(j,{...w,partial:kind});
+      };
+      if(!w.partial){
+        button(task==='restore'?'コメント削除のみ済み':'コメント投稿のみ済み',partial('comment'),box);
+        button('価格変更のみ済み',partial('amount'),box);
+      }else{
+        el('p',w.partial==='amount'?'価格は変更済みです。もう一度変更しないでください。':'コメントの作業は済んでいます。繰り返さないでください。',box);
+        if(!valid||window.ryNormalUpdateRequired)el('p','未完了の作業は進めず、下の保留ボタンでオーナーへ。',box).className='notice';
+        else if(w.partial==='amount'&&task==='restore')el('p','自分のセールコメントだけを削除してください。',box);
+        else{
+          const amount=w.partial==='comment';
+          const b=copy(amount?String(a.target):commentText(j,'sale'),box,amount?'残りの金額をコピー':'残りの開始コメントをコピー',null);
+          b.dataset.resumeCopy=w.nonce;
+        }
+      }
+    }
+    const done=el('details','',box);el('summary',two?'両方実施済み・記録だけ行う':'実施済み・記録だけ行う',done);
+    el('p','管理番号・販売中・商談なし'+(two||task==='announce'?'・コメントの状態と期限':'')+'を確認してください。',done);
+    const url=task==='list'||!j.url?input('実施した商品ページのURL','url',done):null;
+    const actual=input('商品ページの実際の表示価格','number',done);
+    button('実施内容を確認して記録',async()=>{
+      matches();
+      if(Number(actual.value)!==a.target)throw Error('表示価格が一致しません。変更を繰り返さず保留してください。');
+      if(!confirm(j.code+'／'+P[j.platform]+'　'+label+' '+fmt(a.target)+(a.endAt?'（'+SaleTiming.endInfo(a.endAt).label+'）':'')+'\n商品・販売中・商談なしと、必要な作業がすべて完了したことを確認しましたか？'))return;
+      const {basis,...doneFrom}=a;
+      const op=task==='announce'||task==='restore'?task:'execute';
+      await apply({op,itemId:j.id,doneFrom,confirmed:true,identityConfirmed:true,conflict:false,saleState:'selling',
+        currentPrice:Number(actual.value),...(op!=='announce'?{price:a.target}:{}),commentsConfirmed:true,url:url?url.value.trim():j.url});
+    },done);
+    hold();return true;
+  }
   function pendingKey(j){
     if(!j||!data||!['price','sale','list','active'].includes(j.stage))return '';
     return ['ry132-in-flight',KEY,data.file.receiptId,j.id,j.stage,j.lastEventId,j.planAt,j.endAt,j.target].join('|');
@@ -140,7 +269,7 @@
     const j=currentState().items.find(k=>k.id===selected);
     if(!j||!box.querySelector('[data-copy-step]'))return;
     if(window.ryNormalUpdateRequired)remember(j,'pending');
-    if(!window.ryNormalUpdateRequired&&!interrupted(j))return;
+    if(!window.ryNormalUpdateRequired&&(!interrupted(j)||box.querySelector('[data-resume-copy]')))return;
     for(const b of box.querySelectorAll('[data-copy-step]'))b.disabled=true;
     for(const p of box.querySelectorAll('[data-work-preview]'))p.hidden=true;
     if(box.querySelector('[data-update-check]'))return;
@@ -155,8 +284,12 @@
     if(window.ryNormalUpdateRequired)throw Error(updateText);
     const s=currentState(),j=s?.items.find(k=>k.id===selected);
     if(fault||!j||!b.isConnected||key!==pendingKey(j)||DB.getItem(KEY)!==storedRaw||syncingCsv)throw Error('表示内容が変わりました。最新の画面で確認してください。');
-    if(interrupted(j))throw Error('商品ページで実施済みか確認してください。');
-    if(N.checkRakumaPlan(s,j,Date.now(),data.file,data.events)?.changed)throw Error('比較条件が変わりました。古い金額・コメントは使用しないでください。');
+    if(interrupted(j)&&!b.dataset.resumeCopy)throw Error('商品ページで実施済みか確認してください。');
+    if(['price','sale','list','active'].includes(j.stage)){
+      const pending=pendingWork(j);
+      if(pending&&(pending.invalid||pending.nonce!==liveCopy&&pending.nonce!==b.dataset.resumeCopy))throw Error('この商品の実施状況を先に確認してください。');
+    }
+    if(currentComparison(s,j)?.changed)throw Error('比較条件が変わりました。古い金額・コメントは使用しないでください。');
     return j;
   }
   function confirmCompleted(e,j){
@@ -164,9 +297,34 @@
       Number(e.price).toLocaleString()+'円への変更'+(j.stage==='sale'?'と開始コメントの投稿':'');
     return confirm(j.code+' の商品ページで、'+detail+'が済んでいますか？\n完了している場合だけ、再実施せず記録します。');
   }
+  function currentComparison(s,j){
+    return N.currentPlan(s,j,Date.now(),data.file,data.events);
+  }
+  // Work only on open instructions for this product. A copy checkpoint
+  // takes priority over a new price, including a checkpoint in another tab.
+  function revisedEvents(file,events,source,now){
+    if(!source||!['inspect','old_sale_next','execute','restore','correct','adopt','owner_resolve','owner_choice','correct_status'].includes(source.op))return events;
+    const original=currentState(),item=original.items.find(x=>x.id===source.itemId);
+    if(!item)return events;
+    const linked=original.items.filter(x=>x.productId===item.productId&&x.code===item.code&&x.id!==item.id&&
+      ['rakuma','yahoo_flea'].includes(x.platform)&&['price','sale'].includes(x.stage)&&!x.ownerNext&&!x.restartSale);
+    for(const row of linked){
+      if(pendingWork(row)||interrupted(row)||window.ryNormalUpdateRequired||staffPage()&&responsibility?.owned(row))continue;
+      try{
+        const s=N.replay(file,events),j=s.items.find(x=>x.id===row.id);
+        if(j?.lastEventId!==row.lastEventId||j.stage!==row.stage||N.date(Date.parse(j.planAt))!==N.date(now))continue;
+        const next=N.revisePlan(N.currentPlan(s,j,now,file,events),j,now);
+        if(next)events=N.append(file,events,next,now);
+      }catch{
+        // No valid comparison: keep the original input. The copy and
+        // execution gates will still reject it until the source is fixed.
+      }
+    }
+    return events;
+  }
   function reviewRakumaPlan(s,j,box){
     let plan;
-    try{plan=N.checkRakumaPlan(s,j,Date.now(),data.file,data.events);}
+    try{plan=currentComparison(s,j);}
     catch(e){el('p',e.message,box).className='notice';return true;}
     if(!plan?.changed)return false;
     const sale=j.stage==='sale';
@@ -185,17 +343,25 @@
     const field=input('実施後の表示価格','number',details);
     button('実施済みの内容だけ記録',async()=>{
       if(Number(field.value)!==j.target)throw Error('以前の予定価格と一致しません。再変更せず保留してください。');
-      await apply({op:'execute',itemId:j.id,price:j.target,currentPrice:Number(field.value),targetEventId:plan.prior.id,confirmed:true,commentsConfirmed:true,identityConfirmed:true,saleState:'selling',conflict:false});
+      let receipt={};
+      if(j.priceAlignKind){
+        const {basis,...doneFrom}=N.startWork(s,j,Date.parse(plan.prior.at),data.file,data.events);
+        receipt={doneFrom};
+      }
+      await apply({op:'execute',...receipt,itemId:j.id,price:j.target,currentPrice:Number(field.value),targetEventId:plan.prior.id,confirmed:true,commentsConfirmed:true,identityConfirmed:true,saleState:'selling',conflict:false});
     },details);
     return true;
   }
   let storedRaw = DB.getItem(KEY);async function save(x) {if (DB.getItem(KEY) !== storedRaw) {fault = true;throw Error('別の画面で保存されました。再読込してください');}data = await DB.persist(N, KEY, x, storedRaw);storedRaw = DB.getItem(KEY);}function dirty() {return !!data && data.saved !== JSON.stringify(data.events);}function csvReady() {const c = data ? currentState().csv : null;return !!c && data.csvWorkDay === N.date(Date.now()) && N.date(Date.parse(c.at)) === N.date(Date.now());}async function apply(e) {await staffGate([e.itemId,e.incomingId].filter(Boolean));
     const finished=['execute','restore','announce'].includes(e.op);
     const priorItem=finished?currentState().items.find(k=>k.id===e.itemId):null;
+    const checkpoint=priorItem&&pendingWork(priorItem);
+    if(finished&&checkpoint&&!e.doneFrom&&(checkpoint.invalid||checkpoint.nonce!==liveCopy))
+      throw Error('先に中断中の商品の実施状況を確認してください。');
     if(window.ryNormalUpdateRequired&&!finished&&!['correct','correct_status','undo_report','sold','hold','reply_report'].includes(e.op))throw Error(updateText);
     if(finished){
      if(!priorItem||selected!==e.itemId||syncingCsv)throw Error('処理中です。最新の表示を確認してください。');
-     if((window.ryNormalUpdateRequired||interrupted(priorItem)||e.targetEventId)&&!confirmCompleted(e,priorItem))throw Error('実施記録は保存していません。再変更・再投稿の前に商品ページを確認してください。');
+     if((!e.doneFrom||e.targetEventId)&&(window.ryNormalUpdateRequired||interrupted(priorItem)||e.targetEventId)&&!confirmCompleted(e,priorItem))throw Error('実施記録は保存していません。再変更・再投稿の前に商品ページを確認してください。');
     }if (!['csv', 'correct_status', 'undo_report'].includes(e.op) && !csvReady()) throw Error('本日の最新Shops CSVを読み込んでから作業してください');if (e.saleState === 'shops_empty' && !e.stockChecks) {await save({ ...data, pendingStockCheck: { itemId: e.itemId, op: e.op }, draft: null });selected = e.itemId;msg = '他販路も確認してから記録してください。';return;}if (e.saleState === 'shops_empty') {N.stockChecks(e.stockChecks);e = { ...e, flowVersion: 30 };const state = currentState(),item = state.items.find((k) => k.id === e.itemId),c = state.csv?.catalog.find((c) => c.shopItemId === item.productId);if (!confirm(item.code + '：Shopsの商品管理画面で数量0を確認しましたか？\nCSVの在庫：' + (c?.stock ?? '未取得') + '\n3販路の確認結果とともに記録し、この商品のスタッフ作業を終了します。\n1つの販路で商品が見つからないだけなら、キャンセルして「商品が見つからない」を選んでください。')) throw Error('在庫なしの記録は行っていません。');}if (e.op === 'hold' && e.saleState !== 'shops_empty') {
       const state = currentState(),j = state.items.find((k) => k.id === e.itemId);
       const missing = $('detail').querySelector('[data-report-missing]:checked'),why = $('detail').querySelector('[data-report-missing-reason]');
@@ -203,9 +369,10 @@
       const v = e.pageEvidence || (missing ? { status: 'missing', searched: true, reason: why?.value.trim() || '' } : { status: 'page', url: e.url || main?.value.trim() || j.url || '' });
       N.identityPageEvidence(v, j);e = { ...e, pageEvidence: v, url: v.status === 'page' ? v.url : '' };
     }
-    e = { ...e, flowVersion: e.op === 'listing_skip' ? (e.saleState === 'listing_skip' ? 36 : 35) : e.saleState === 'listing_deleted' ? 34 : e.op === 'announce' && e.flowVersion === 33 ? 33 : ['inspect','execute'].includes(e.op) ? (e.manualMercari || e.op==='execute' && currentState().items.find(k=>k.id===e.itemId)?.priceAlignManual ? 40 : 39) : 38 };if(e.op==='announce'&&Date.now()>=Date.parse(currentState().items.find(k=>k.id===e.itemId)?.endAt))throw Error('セールが終了しました。終了処理に進んでください。');const late = $('detail').querySelector('[data-late-url]');if (late && ['execute', 'announce', 'restore'].includes(e.op) && late.value.trim()) e = { ...e, url: late.value.trim() };const workTime=Date.now();
+    e = { ...e, flowVersion: e.op === 'listing_skip' ? (e.saleState === 'listing_skip' ? 36 : 35) : e.saleState === 'listing_deleted' ? 34 : e.op === 'announce' && e.flowVersion === 33 ? 33 : ['inspect','execute'].includes(e.op) ? (e.manualMercari || e.op==='execute' && currentState().items.find(k=>k.id===e.itemId)?.priceAlignManual ? 40 : 39) : 38 };if(!e.doneFrom&&e.op==='announce'&&Date.now()>=Date.parse(currentState().items.find(k=>k.id===e.itemId)?.endAt))throw Error('セールが終了しました。終了処理に進んでください。');const late = $('detail').querySelector('[data-late-url]');if (late && ['execute', 'announce', 'restore'].includes(e.op) && late.value.trim()) e = { ...e, url: late.value.trim() };const workTime=Date.now();
     if(['inspect','execute','old_sale_next'].includes(e.op))e=N.workEvent(e,currentState().items.find(k=>k.id===e.itemId),workTime);
-    await save({ ...data, events: N.append(data.file, data.events, e, workTime), draft: null, submitted: false, ...(e.saleState === 'shops_empty' ? { pendingStockCheck: null } : {}), ...(['sold', 'hold'].includes(e.op) && e.saleState !== 'listing_deleted' ? { pendingSoldReport: e.saleState === 'customer_pending' ? soldReport(e.itemId, e.op, e.reason, e.url, e.saleState, e.stockChecks, e.pageEvidence) : null } : {}) });if(finished)remember(priorItem,null);editing = null;if (['execute', 'announce', 'restore', 'sold', 'hold', 'adopt', 'reincarnating'].includes(e.op)) {const completed = currentState().items.find((j) => j.id === e.itemId);if (completed?.url) document.dispatchEvent(new CustomEvent('ry132-work-complete', { detail: { url: completed.url } }));}if (['execute', 'announce', 'restore', 'sold', 'hold', 'adopt', 'reincarnating'].includes(e.op) || ['inspect','old_sale_next'].includes(e.op) && (currentState().items.find((j) => j.id === e.itemId)?.stage === 'unlisted'||currentState().items.find((j) => j.id === e.itemId)?.priceAlignMaintain)) {selected = null;$('list').scrollTop = 0;}if (e.saleState === 'owner_reply_wait') selected = e.itemId;msg = ['inspect','old_sale_next'].includes(e.op)&&currentState().items.find(j=>j.id===e.itemId)?.priceAlignMaintain?'価格を維持して記録しました。今回は価格変更不要です。次の商品へ進んでください。':e.op === 'restore' && currentState().items.find(j=>j.id===e.itemId)?.platform !== 'yahoo_flea' ? 'セール終了を保存しました。今日の作業は完了です。次の商品へ進んでください。' : e.op === 'sold' || e.saleState === 'listing_deleted' || e.saleState === 'shops_empty' && e.stockChecks?.every(r=>['missing','sold'].includes(r.state)) ? '記録して保存しました。個別報告は不要です。次の商品へ進んでください。間違えた場合は「直前の記録を取り消して戻る」。' : '端末保存・読み戻し済み。終了時に結果JSONを提出してください。';}
+    const written=N.append(data.file,data.events,e,workTime);
+    await save({ ...data, events:revisedEvents(data.file,written,e,workTime), draft: null, submitted: false, ...(e.saleState === 'shops_empty' ? { pendingStockCheck: null } : {}), ...(['sold', 'hold'].includes(e.op) && e.saleState !== 'listing_deleted' ? { pendingSoldReport: e.saleState === 'customer_pending' ? soldReport(e.itemId, e.op, e.reason, e.url, e.saleState, e.stockChecks, e.pageEvidence) : null } : {}) });if(finished){remember(priorItem,null);removeWork(priorItem,checkpoint);}editing = null;if (['execute', 'announce', 'restore', 'sold', 'hold', 'adopt', 'reincarnating'].includes(e.op)) {const completed = currentState().items.find((j) => j.id === e.itemId);if (completed?.url) document.dispatchEvent(new CustomEvent('ry132-work-complete', { detail: { url: completed.url } }));}if (['execute', 'announce', 'restore', 'sold', 'hold', 'adopt', 'reincarnating'].includes(e.op) || ['inspect','old_sale_next'].includes(e.op) && (currentState().items.find((j) => j.id === e.itemId)?.stage === 'unlisted'||currentState().items.find((j) => j.id === e.itemId)?.priceAlignMaintain)) {selected = null;$('list').scrollTop = 0;}if (e.saleState === 'owner_reply_wait') selected = e.itemId;msg = ['inspect','old_sale_next'].includes(e.op)&&currentState().items.find(j=>j.id===e.itemId)?.priceAlignMaintain?'価格を維持して記録しました。今回は価格変更不要です。次の商品へ進んでください。':e.op === 'restore' && currentState().items.find(j=>j.id===e.itemId)?.platform !== 'yahoo_flea' ? 'セール終了を保存しました。今日の作業は完了です。次の商品へ進んでください。' : e.op === 'sold' || e.saleState === 'listing_deleted' || e.saleState === 'shops_empty' && e.stockChecks?.every(r=>['missing','sold'].includes(r.state)) ? '記録して保存しました。個別報告は不要です。次の商品へ進んでください。間違えた場合は「直前の記録を取り消して戻る」。' : '端末保存・読み戻し済み。終了時に結果JSONを提出してください。';}
   try {const raw = DB.getItem(KEY);if (raw) {data = JSON.parse(raw);N.instruction(data.file);currentState();if (!worker && data.receivedAt) mode = 'owner';if (worker && data.file.assignee !== worker) throw Error('担当が違います');}} catch (e) {fault = true;msg = '保存データに問題があります。上書きを停止しました。';}
 
   if (worker === 'OWNER' && !owner && !fault && window.OwnerBundle) {try {const next = OwnerBundle.syncWork(JSON.parse(DB.getItem('ry_owner_results_v1') || '{}'), data);if (next && JSON.stringify(next) !== JSON.stringify(data)) {await save(next);msg = '入口で読み込んだ結果を作業画面へ反映しました。';}} catch (e) {msg = '入口の結果との照合：' + e.message;}}
@@ -267,7 +434,8 @@
 
   function load(kind) {const i = document.createElement('input');i.type = 'file';i.accept = kind === 'csv' ? '.csv' : '.json';i.onchange = async () => {try {const f = i.files[0];if (!f) return;recovery = null;if (kind === 'csv') {if (!data) throw Error('先に初回指示JSONを読み込んでください');const b = await f.arrayBuffer();let text = new TextDecoder('utf-8').decode(b);if (text.includes('\ufffd')) text = new TextDecoder('shift_jis').decode(b);const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b))).map((x) => x.toString(16).padStart(2, '0')).join('');pendingCsv = N.csvEvent(data.file, text, f.name, f.lastModified, hash, currentState().items);pendingSharedCsv = { text, name: f.name, modified: f.lastModified };msg = 'CSVを読みました。Driveで最新を選んだことを確認してください。';} else {const x = JSON.parse(await f.text());if (x.format === 'ry-identity-decision-v1') {await acceptIdentityDecision(x);await render();return;}if (x.type === 'instruction') {N.instruction(x);if (worker && x.assignee !== worker) throw Error('この画面は' + (worker === 'OWNER' ? 'オーナー' : worker + 'さん') + '用です。担当の違うJSONは読み込めません');if (f.name !== N.filename(x)) throw Error('ファイル名が受付番号と一致しません');for (let p = data?.file.carry?.file; p; p = p.carry?.file) {if (p.receiptId === x.receiptId) throw Error('終了した旧受付です。最新JSONを使用してください');}if (data?.past?.some((p) => p.file.receiptId === x.receiptId)) throw Error('終了した旧受付です。最新JSONを使用してください');if (data) {if (JSON.stringify(data.file) === JSON.stringify(x)) {msg = '同じ指示です。現在の記録を保持しました。';await render();return;}const states = currentState().items;const linked = x.carry && JSON.stringify(x.carry.file) === JSON.stringify(data.file) && JSON.stringify(x.carry.events) === JSON.stringify(data.events);if (x.carry && !linked) offerRecovery(x, f.name, '引継ぎ基準と現在の履歴が一致しません。バックアップを提出してから復元できます。');if (!((worker === 'OWNER' || owner) && linked) && (dirty() || !data.submitted || !linked && states.some((j) => !['owner', 'hold', 'sold', 'unlisted'].includes(j.stage)))) {if (x.carry) offerRecovery(x, f.name, '現在の作業結果の保存・提出が未確認です。バックアップを提出してから復元できます。');throw Error('現在の作業結果を保存・提出してから追加JSONを読み込んでください。オーナーは入口の「JSONを読み込む」をご利用ください');}}await save({ file: x, events: [], saved: null, attempted: null, submitted: false, past: data ? [...(data.past || []), { file: data.file, events: data.events }] : [] });mode = owner ? 'owner' : 'staff';msg = '担当商品と引き継ぎ履歴を読み込みました。最新CSVの確認後に作業できます。';} else {if (!data) throw Error('オーナーは発行した指示JSONを先に読み込んでください');const got = N.receive(data.file, data.events, x, f.name);await save({ ...data, events: got.events, ...(owner || !worker ? { receivedAt: new Date().toISOString() } : {}) });mode = owner || !worker ? 'owner' : 'staff';msg = got.duplicate ? '同じ結果は受領済みです。二重処理しません。' : '受付番号と全操作履歴を照合し、受領しました。';}}} catch (e) {msg = e.message;}await render();await syncSharedCsv();};i.click();}
   function holdFields(parent, j) {const type = select('確認できない内容', [['', '選んでください'], ...HoldReasons.options(j.platform)], parent),memo = input('詳しい状況（その他は必須）', 'text', parent);return () => {if (!type.value) throw Error('確認できない内容を選んでください');if (type.value === 'other' && !memo.value.trim()) throw Error('何を確認できなかったか入力してください');const label = HoldReasons.options(j.platform).find((x) => x[0] === type.value)[1];return label + (memo.value.trim() ? '：' + memo.value.trim() : '');};}
-  function displayDate(value) {const n = Date.parse(value);return Number.isFinite(n) ? new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(n) : '未確認';}function link(text, url, p) {const a = el('a', text, p);a.href = url;a.target = '_blank';a.rel = 'noopener noreferrer';a.addEventListener('click', (e) => {if (!a.classList.contains('search-button') || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;const now = performance.now();if (recentSearch?.url === a.href && now - recentSearch.at < 2000) {e.preventDefault();return;}recentSearch = {url: a.href, at: now};const label = a.textContent;a.textContent = '検索ページを開いています…';setTimeout(() => {if (a.isConnected) a.textContent = label;}, 2000);});return a;}function copy(text, p, label, previewLabel = 'コメント全文を見る') {const copyKey=pendingKey(currentState()?.items.find(k=>k.id===selected));const b = el('button', label, p);b.dataset.copyStep = '1';b.dataset.copyText = text;const pasteHint = /^\d+$/.test(text) ? el('small', data?.file.items.find((x) => x.id === selected)?.platform === 'mercari' ? '価格欄を右クリック → 貼り付け' : '価格欄で Ctrl＋V を押して貼り付け', p) : null;if (pasteHint) {pasteHint.hidden = true;pasteHint.className = 'paste-hint';}b.onclick = async () => {let item;try{if(window.ryNormalUpdateRequired)throw Error(updateText);await staffGate([selected]);item=checkCopy(b,copyKey);if(item?.stage==='active'&&!/^\d+$/.test(text)&&Date.now()>=Date.parse(item.endAt))throw Error('セールが終了しました。終了処理に進んでください。');if(item?.priceAlignKind&&/^\d+$/.test(text))N.validateAlignment(currentState(),item,Date.now());if(item?.ownerNext)N.validateOwnerNext(currentState(),item,Date.now(),data.file);}catch(e){msg=e.message;await render();return;}if (!csvReady()) {msg = '日付が変わりました。最新Shops CSVを読み込んでください';await render();return;}try {remember(item,N.release);await navigator.clipboard.writeText(text);if (pasteHint) pasteHint.hidden = false;b.dataset.copied = '1';b.classList.add('copy-selected');b.textContent = '✓ ' + label;guideSteps();b.classList.remove('copy-flash');void b.offsetWidth;b.classList.add('copy-flash');b.onanimationend = () => b.classList.remove('copy-flash');} catch {try{checkCopy(b,copyKey);}catch(e){msg=e.message;await render();return;}const t = el('textarea', '', p);t.dataset.workPreview='1';t.value = text;t.readOnly = true;t.select();msg = '選択した内容をコピーしてください。';$('message').textContent = msg;}};if (previewLabel && !/^\d+$/.test(text)) {const details = el('details', '', p);details.dataset.workPreview='1';el('summary', previewLabel, details);el('p', text, details);}}
+  function displayDate(value) {const n = Date.parse(value);return Number.isFinite(n) ? new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(n) : '未確認';}function link(text, url, p) {const a = el('a', text, p);a.href = url;a.target = '_blank';a.rel = 'noopener noreferrer';a.addEventListener('click', (e) => {if (!a.classList.contains('search-button') || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;const now = performance.now();if (recentSearch?.url === a.href && now - recentSearch.at < 2000) {e.preventDefault();return;}recentSearch = {url: a.href, at: now};const label = a.textContent;a.textContent = '検索ページを開いています…';setTimeout(() => {if (a.isConnected) a.textContent = label;}, 2000);});return a;}function copy(text, p, label, previewLabel = 'コメント全文を見る') {const copyKey=pendingKey(currentState()?.items.find(k=>k.id===selected));const b = el('button', label, p);b.dataset.copyStep = '1';b.dataset.copyText = text;const pasteHint = /^\d+$/.test(text) ? el('small', data?.file.items.find((x) => x.id === selected)?.platform === 'mercari' ? '価格欄を右クリック → 貼り付け' : '価格欄で Ctrl＋V を押して貼り付け', p) : null;if (pasteHint) {pasteHint.hidden = true;pasteHint.className = 'paste-hint';}b.onclick = async () => {let item;try{if(window.ryNormalUpdateRequired)throw Error(updateText);await staffGate([selected]);item=checkCopy(b,copyKey);if(item?.stage==='active'&&!/^\d+$/.test(text)&&Date.now()>=Date.parse(item.endAt))throw Error('セールが終了しました。終了処理に進んでください。');if(item?.priceAlignKind&&/^\d+$/.test(text))N.validateAlignment(currentState(),item,Date.now());if(item?.ownerNext)N.validateOwnerNext(currentState(),item,Date.now(),data.file);}catch(e){msg=e.message;await render();return;}if (!csvReady()) {msg = '日付が変わりました。最新Shops CSVを読み込んでください';await render();return;}try{beforeClipboard(item,text,b);}catch(e){msg=e.message;await render();return;}
+    try {remember(item,N.release);await navigator.clipboard.writeText(text);if (pasteHint) pasteHint.hidden = false;b.dataset.copied = '1';b.classList.add('copy-selected');b.textContent = '✓ ' + label;guideSteps();b.classList.remove('copy-flash');void b.offsetWidth;b.classList.add('copy-flash');b.onanimationend = () => b.classList.remove('copy-flash');} catch {try{checkCopy(b,copyKey);}catch(e){msg=e.message;await render();return;}const t = el('textarea', '', p);t.dataset.workPreview='1';t.value = text;t.readOnly = true;t.select();msg = '選択した内容をコピーしてください。';$('message').textContent = msg;}};if (previewLabel && !/^\d+$/.test(text)) {const details = el('details', '', p);details.dataset.workPreview='1';el('summary', previewLabel, details);el('p', text, details);}return b;}
   const SALE_HEADERS = ['🔥先着1名様限定！特別セール🔥', '🔥気になっていた方へ！期間限定セール🔥', '🔥今がチャンス！特別価格にお値下げ中🔥', '🔥一点ものとの出会いに！期間限定の特別価格🔥', '🔥ゲリラ特別セール開始🔥'];
   function commentText(j, kind) {
     const request = j.saleMode === 'request',notice = kind === 'notice',now = Date.now();
@@ -344,8 +512,8 @@
     if(data.pendingSoldReport&&!data.pendingSoldReport.startsWith('【購入希望'))await save({...data,pendingSoldReport:null});
     renderExceptionReports(s,$('tools'));if (data.pendingSoldReport) {if (s.reportUndo) button('直前の記録を取り消して戻る', undoReport, box);el('h2', data.pendingSoldReport.startsWith('【購入希望') ? 'オーナー対応へ引継ぎ・スタッフ作業終了' : data.pendingSoldReport.startsWith('【Shops') ? 'Shops在庫なしを記録しました' : data.pendingSoldReport.startsWith('【保留') ? '保留を記録しました' : '売却を記録しました・報告してこの商品の作業終了', box);el('p', data.pendingSoldReport.startsWith('【Shops') ? '販売中の商品が見つからなかった場合も、下の報告文をコピーし、オーナーへChatworkで送ってください。見つかった場合は管理番号と商品URLも報告文に入ります。' : data.pendingSoldReport.startsWith('【この販路で売却済み】') ? '下の報告文をオーナーへ送れば、この商品は終了です。同じ商品の他販路も確認・値下げ・出品は不要です。コピーだけでは送信されません。' : '下の報告文をコピーし、オーナーへChatworkで送ってください。', box);const pre = el('pre', data.pendingSoldReport, box);pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;background:#101722;padding:12px;border-radius:8px;font:inherit';button('報告文をコピーして次へ', async () => {await navigator.clipboard.writeText(data.pendingSoldReport);await save({ ...data, pendingSoldReport: null });msg = '報告文をコピーしました。Chatworkでオーナーへ送信してください。';}, box);return;}
     const soldProducts=new Set(s.items.filter(j=>j.stage==='sold').map(j=>j.productId));if(soldProducts.size){el('p','売却記録済み '+soldProducts.size+'商品。同じ商品の他販路も通常の作業一覧から外しています。'+(data.file.assignee==='OWNER'?'在庫・併売停止が未対応の場合のみ確認してください。':'記録でスタッフ作業は終了です。個別報告は不要です。'),$('nav'));button('売却記録・他販路の作業不要を見る',()=>{taskFilter='sold';selected=null;},$('nav'));}const manualIds = manualAddedIds(data.file);const issueIds = new Set(N.identityIssues(s).filter(x=>{const j=s.items.find(j=>j.id===x.itemId);return !N.soldSource(s,j)&&!N.saleClosed(j,Date.now());}).map((x) => x.itemId));const listTime=Date.now();
-    const showInAll=j=>!N.quietWait(j,listTime)&&!['owner_pinpoint', 'sale_closed', 'identity_check', 'sold', 'sold_elsewhere', 'listing_skipped', 'deleted', 'identity_retired', 'stock_empty', 'reincarnating', ...(data.file.assignee === 'OWNER' ? ['hold'] : [])].includes(j.task);
-    const allRows = N.due(s, listTime).map((j) => {const c = !issueIds.has(j.id) && s.csv?.catalog.find((c) => c.shopItemId === j.productId && c.code === j.code);return { ...j, title: c ? c.title : j.title, task: staffPage()&&responsibility?.owned(j)?'owner_pinpoint':N.soldSource(s,j) ? j.task : j.listingSkipped ? 'listing_skipped' : j.deletedListing ? 'deleted' : issueIds.has(j.id) ? 'identity_check' : j.task };}).filter((j,i,rows)=>j.task!=='identity_check'||rows.findIndex(k=>k.task==='identity_check'&&k.productId===j.productId)===i);if (issueIds.size) {el('p', '商品情報の確認待ち ' + new Set(allRows.filter((j) => issueIds.has(j.id)).map((j) => j.productId)).size + '商品。該当商品だけ操作を止めています。', $('nav')).style.color = '#ff8a8a';button('商品情報の確認待ちを見る', () => {taskFilter = 'identity_check';selected = null;}, $('nav'));}const category = (j) => j.task === 'sold_elsewhere' ? 'sold' : ['owner_pinpoint', 'listing_skipped', 'deleted', 'identity_check', 'identity_retired'].includes(j.task) ? j.task : j.task === 'stock_empty' ? 'stock_empty' : j.task === 'restore' ? j.saleMode === 'request' ? 'cleanup' : 'restore' : ['sale_closed', 'announce', 'price', 'sale', 'list', 'inspect', 'wait', 'owner', 'relist_planned', 'hold', 'sold', 'unlisted', 'reincarnating'].includes(j.task) ? j.task : 'other';const groups = [['all', 'すべて'], ['owner_pinpoint','オーナー担当・作業不要'], ['identity_check', '商品情報の確認待ち'], ['identity_retired', '別商品・旧作業終了'], ['restore', 'セール終了・価格を戻す'], ['cleanup', 'セール終了・コメント削除'], ['announce', 'セール終了の告知'], ['price', '通常値下げ'], ['sale', 'セール開始'], ['list', '新規出品'], ['hold', '保留・返信待ち'], ['owner', '次の販売方法・オーナー判断'], ['relist_planned','写真撮り直し・出品待ち'], ['inspect', '販売状態・いいね確認'], ['wait', '期限待ち'], ['sale_closed', 'セール終了済み（次回確認待ち）'], ['sold', '売却記録・他販路の作業不要'], ['stock_empty', '在庫なし（記録済み）'], ['deleted', '削除済み（記録済み）'], ['listing_skipped', '出品スキップ（記録済み）'], ['unlisted', '未出品（記録済み）'], ['reincarnating', '転生出品中（作業終了）']];if (allRows.some((j) => category(j) === 'other')) groups.push(['other', 'その他']);const rank = new Map(groups.map(([key], i) => [key, i]));allRows.sort((a, b) => rank.get(category(a)) - rank.get(category(b)));const filters = el('div', '', $('nav'));filters.className = 'task-filters';const picker = select('作業の種類', groups.map(([key, label]) => [key, label + '（' + (key === 'all' ? allRows.filter((j) => showInAll(j)).length : allRows.filter((j) => category(j) === key).length) + '件）']), filters);picker.value = taskFilter;picker.onchange = async () => {if (JSON.stringify(fields()) !== formBaseline && !confirm('入力途中の内容があります。表示を切り替えますか？')) {picker.value = taskFilter;return;}taskFilter = picker.value;selected = null;editing = null;reviewing = null;$('list').scrollTop = 0;await render();};const rows = allRows.filter((j) => taskFilter === 'all' ? showInAll(j) : category(j) === taskFilter);if (!rows.length) {el('p', 'この種類の作業はありません。記録済みの在庫なしは「在庫なし（記録済み）」で確認できます。', box);return;}for (const j of rows) {const row = button('', () => {selected = j.id;reviewing = null;}, $('list'));const codeLine = el('span', j.code, row);codeLine.style.cssText = 'display:block;font-weight:600;line-height:1.5';const taskLine = el('span', P[j.platform] + ' ／ ' + { owner_pinpoint:'オーナー担当・作業不要', sale_closed: 'セール終了済み', listing_skipped: '出品スキップ（記録済み）', identity_check: '商品情報の確認待ち', identity_retired: '別商品・旧作業終了', reincarnating: '転生出品中（作業終了）', stock_empty: '在庫なし（記録済み）', restore: j.platform === 'yahoo_flea' ? '販売状態確認・価格維持' : j.saleMode === 'request' ? '終了・コメント削除' : '終了・価格復帰', announce: j.pinpointKey && !j.rescheduledSale ? '終了前日告知' : N.endDayNotice(j) ? '本日終了の告知' : '終了前日告知', inspect: j.platform === 'yahoo_flea' ? '販売状態・価格確認' : '状態・いいね確認', price: j.priceAlignKind==='rakuma-return'?'下がりすぎた価格を戻す':j.priceAlignKind==='yahoo-match'?(j.priceAlignBasis?.mercariCurrent===null?'Shopsの販売価格へ合わせる':'安い方の販売価格へ合わせる'):j.priceAlignKind==='yahoo-trim'?'2回目・端数調整':'次回値下げ', sale: 'セール開始', list: P[j.platform] + '新規出品', wait: '期限待ち', relist_planned:'写真撮り直し・出品待ち', owner: N.postSaleReview(j) ? '次の販売方法を選ぶ' : 'オーナー判断', sold: '売却記録済み・スタッフ作業終了', sold_elsewhere: '他販路で売却済み・作業不要', hold: j.replyWaiting ? 'オーナー返信待ち' : '保留', deleted: '削除済み（記録済み）', unlisted: '未出品（記録済み）' }[j.task], row);taskLine.style.cssText = 'display:block;font-size:14px;line-height:1.5;margin-top:4px;overflow-wrap:anywhere';}const j = rows.find((j) => j.id === selected) || rows.find((j) => ['restore', 'announce', 'price', 'sale', 'list', 'inspect'].includes(j.task)) || rows[0];if (!j) return;selected = j.id;Array.from($('list').children).forEach((b, i) => {b.setAttribute('aria-current', rows[i].id === j.id ? 'true' : 'false');b.classList.toggle('reply-waiting', !!rows[i].replyPriority);b.classList.toggle('manual-added', !!rows[i].ownerPriority || manualIds.has(rows[i].id) && !s.firstProcessed.includes(rows[i].id));});el('h2', j.code + '／' + P[j.platform], box);if(j.ownerNext&&['price','sale'].includes(j.task)){button('販売方法を選び直す',async()=>{await apply({op:'owner_choice_cancel',itemId:j.id});selected=j.id;taskFilter='all';},box);}if (['price', 'sale', 'list'].includes(j.task) && editing !== j.id&&!j.ownerNext) {const back = button('← 入力に戻る', () => {editing = j.id;selected = j.id;}, box);back.className = 'input-back';}el('p', j.title, box);if(j.task==='owner_pinpoint'){el('strong','オーナーが最後まで担当します。この商品は作業不要です。',box);return;}if (j.task === 'identity_check') {identityBlockedSelection = true;renderIdentityReview(s, j, box);return;}if (j.identityRetired) {identityBlockedSelection = true;el('p', 'オーナー確認により、別商品の旧作業として終了しました。価格・URL・セール回数を新商品へ引き継ぎません。', box);return;}if (j.identityCorrection) {el('p', '商品情報を訂正済み：' + j.identityCorrection.fromCode + ' → ' + j.code + '。価格・作業履歴は保持しています。', box).className = 'notice';if (j.task === 'hold' && /管理番号/.test(j.reason || '') && /商品名/.test(j.reason || '') && /違|不一致/.test(j.reason || '')) {const record = N.statusRecord(s, j.id);if (record && record.after.length === 1) {el('p', '商品情報の食い違いは修正済みです。商品ページを確認して、この保留から作業を再開できます。', box);button('商品情報を確認して保留を解除・再開', async () => {await apply({ op: 'correct_status', itemId: j.id, targetEventId: record.eventId, confirmed: true });await save({ ...data, pendingSoldReport: null });taskFilter = 'all';selected = j.id;editing = null;reviewing = null;msg = '保留を解除しました。現在の商品情報で作業を再開してください。';}, box);}}}link('Shopsの商品管理画面を開く', 'https://mercari-shops.com/seller/shops/qWn7JdhbsaotJpySx9NmFF/products/' + encodeURIComponent(j.productId), box);const original = data.file.items.find((x) => x.id === j.id) || j;const age = el('strong', (j.historyRef === 'owner-pinpoint' ? 'セール開始' : j.dateBasis === 'shops' ? 'Shops登録' : '出品') + 'から ' + Math.max(0, Math.floor((Date.now() - Date.parse(j.dateBasis === 'shops' ? original.listedAt : j.listedAt)) / 86400000)) + '日', box);if (j.listedAt !== original.listedAt) el('p', P[j.platform] + '出品から ' + Math.max(0, Math.floor((Date.now() - Date.parse(j.listedAt)) / 86400000)) + '日／次回確認 ' + displayDate(j.dueAt), box);age.setAttribute('style', 'display:block;font-size:20px;color:#ffd48c;margin:8px 0');if (j.stage === 'active' || j.round > 0 && j.listedAt === original.listedAt) el('p', j.stage === 'active' ? 'セール終了 ' + SaleTiming.endInfo(j.endAt).label : '次回確認 ' + displayDate(j.dueAt), box);if(N.quietWait(j,listTime)){
+    let unfinished;const showInAll=j=>unfinished?.has(j.id)||!N.quietWait(j,listTime)&&!['owner_pinpoint', 'sale_closed', 'identity_check', 'sold', 'sold_elsewhere', 'listing_skipped', 'deleted', 'identity_retired', 'stock_empty', 'reincarnating', ...(data.file.assignee === 'OWNER' ? ['hold'] : [])].includes(j.task);
+    const allRows = N.due(s, listTime).map((j) => {const c = !issueIds.has(j.id) && s.csv?.catalog.find((c) => c.shopItemId === j.productId && c.code === j.code);return { ...j, title: c ? c.title : j.title, task: staffPage()&&responsibility?.owned(j)?'owner_pinpoint':N.soldSource(s,j) ? j.task : j.listingSkipped ? 'listing_skipped' : j.deletedListing ? 'deleted' : issueIds.has(j.id) ? 'identity_check' : j.task };}).filter((j,i,rows)=>j.task!=='identity_check'||rows.findIndex(k=>k.task==='identity_check'&&k.productId===j.productId)===i);unfinished=openWorkList(allRows);if (issueIds.size) {el('p', '商品情報の確認待ち ' + new Set(allRows.filter((j) => issueIds.has(j.id)).map((j) => j.productId)).size + '商品。該当商品だけ操作を止めています。', $('nav')).style.color = '#ff8a8a';button('商品情報の確認待ちを見る', () => {taskFilter = 'identity_check';selected = null;}, $('nav'));}const category = (j) => j.task === 'sold_elsewhere' ? 'sold' : ['owner_pinpoint', 'listing_skipped', 'deleted', 'identity_check', 'identity_retired'].includes(j.task) ? j.task : j.task === 'stock_empty' ? 'stock_empty' : j.task === 'restore' ? j.saleMode === 'request' ? 'cleanup' : 'restore' : ['sale_closed', 'announce', 'price', 'sale', 'list', 'inspect', 'wait', 'owner', 'relist_planned', 'hold', 'sold', 'unlisted', 'reincarnating'].includes(j.task) ? j.task : 'other';const groups = [['all', 'すべて'], ['owner_pinpoint','オーナー担当・作業不要'], ['identity_check', '商品情報の確認待ち'], ['identity_retired', '別商品・旧作業終了'], ['restore', 'セール終了・価格を戻す'], ['cleanup', 'セール終了・コメント削除'], ['announce', 'セール終了の告知'], ['price', '通常値下げ'], ['sale', 'セール開始'], ['list', '新規出品'], ['hold', '保留・返信待ち'], ['owner', '次の販売方法・オーナー判断'], ['relist_planned','写真撮り直し・出品待ち'], ['inspect', '販売状態・いいね確認'], ['wait', '期限待ち'], ['sale_closed', 'セール終了済み（次回確認待ち）'], ['sold', '売却記録・他販路の作業不要'], ['stock_empty', '在庫なし（記録済み）'], ['deleted', '削除済み（記録済み）'], ['listing_skipped', '出品スキップ（記録済み）'], ['unlisted', '未出品（記録済み）'], ['reincarnating', '転生出品中（作業終了）']];if (allRows.some((j) => category(j) === 'other')) groups.push(['other', 'その他']);const rank = new Map(groups.map(([key], i) => [key, i]));allRows.sort((a, b) => rank.get(category(a)) - rank.get(category(b)));const filters = el('div', '', $('nav'));filters.className = 'task-filters';const picker = select('作業の種類', groups.map(([key, label]) => [key, label + '（' + (key === 'all' ? allRows.filter((j) => showInAll(j)).length : allRows.filter((j) => category(j) === key).length) + '件）']), filters);picker.value = taskFilter;picker.onchange = async () => {if (JSON.stringify(fields()) !== formBaseline && !confirm('入力途中の内容があります。表示を切り替えますか？')) {picker.value = taskFilter;return;}taskFilter = picker.value;selected = null;editing = null;reviewing = null;$('list').scrollTop = 0;await render();};const rows = allRows.filter((j) => taskFilter === 'all' ? showInAll(j) : category(j) === taskFilter);if (!rows.length) {el('p', 'この種類の作業はありません。記録済みの在庫なしは「在庫なし（記録済み）」で確認できます。', box);return;}for (const j of rows) {const row = button('', () => {selected = j.id;reviewing = null;}, $('list'));const codeLine = el('span', j.code, row);codeLine.style.cssText = 'display:block;font-weight:600;line-height:1.5';const taskLine = el('span', P[j.platform] + ' ／ ' + { owner_pinpoint:'オーナー担当・作業不要', sale_closed: 'セール終了済み', listing_skipped: '出品スキップ（記録済み）', identity_check: '商品情報の確認待ち', identity_retired: '別商品・旧作業終了', reincarnating: '転生出品中（作業終了）', stock_empty: '在庫なし（記録済み）', restore: j.platform === 'yahoo_flea' ? '販売状態確認・価格維持' : j.saleMode === 'request' ? '終了・コメント削除' : '終了・価格復帰', announce: j.pinpointKey && !j.rescheduledSale ? '終了前日告知' : N.endDayNotice(j) ? '本日終了の告知' : '終了前日告知', inspect: j.platform === 'yahoo_flea' ? '販売状態・価格確認' : '状態・いいね確認', price: j.priceAlignKind==='rakuma-return'?'下がりすぎた価格を戻す':j.priceAlignKind==='yahoo-match'?(j.priceAlignBasis?.mercariCurrent===null?'Shopsの販売価格へ合わせる':'安い方の販売価格へ合わせる'):j.priceAlignKind==='yahoo-trim'?'2回目・端数調整':'次回値下げ', sale: 'セール開始', list: P[j.platform] + '新規出品', wait: '期限待ち', relist_planned:'写真撮り直し・出品待ち', owner: N.postSaleReview(j) ? '次の販売方法を選ぶ' : 'オーナー判断', sold: '売却記録済み・スタッフ作業終了', sold_elsewhere: '他販路で売却済み・作業不要', hold: j.replyWaiting ? 'オーナー返信待ち' : '保留', deleted: '削除済み（記録済み）', unlisted: '未出品（記録済み）' }[j.task], row);taskLine.style.cssText = 'display:block;font-size:14px;line-height:1.5;margin-top:4px;overflow-wrap:anywhere';}const j = rows.find((j) => j.id === selected) || rows.find((j) => ['restore', 'announce', 'price', 'sale', 'list', 'inspect'].includes(j.task)) || rows[0];if (!j) return;selected = j.id;Array.from($('list').children).forEach((b, i) => {b.setAttribute('aria-current', rows[i].id === j.id ? 'true' : 'false');b.classList.toggle('reply-waiting', !!rows[i].replyPriority);b.classList.toggle('manual-added', !!rows[i].ownerPriority || manualIds.has(rows[i].id) && !s.firstProcessed.includes(rows[i].id));});el('h2', j.code + '／' + P[j.platform], box);if(progressPanel(s,j,box))return;if(j.ownerNext&&['price','sale'].includes(j.task)){button('販売方法を選び直す',async()=>{await apply({op:'owner_choice_cancel',itemId:j.id});selected=j.id;taskFilter='all';},box);}if (['price', 'sale', 'list'].includes(j.task) && editing !== j.id&&!j.ownerNext) {const back = button('← 入力に戻る', () => {editing = j.id;selected = j.id;}, box);back.className = 'input-back';}el('p', j.title, box);if(j.task==='owner_pinpoint'){el('strong','オーナーが最後まで担当します。この商品は作業不要です。',box);return;}if (j.task === 'identity_check') {identityBlockedSelection = true;renderIdentityReview(s, j, box);return;}if (j.identityRetired) {identityBlockedSelection = true;el('p', 'オーナー確認により、別商品の旧作業として終了しました。価格・URL・セール回数を新商品へ引き継ぎません。', box);return;}if (j.identityCorrection) {el('p', '商品情報を訂正済み：' + j.identityCorrection.fromCode + ' → ' + j.code + '。価格・作業履歴は保持しています。', box).className = 'notice';if (j.task === 'hold' && /管理番号/.test(j.reason || '') && /商品名/.test(j.reason || '') && /違|不一致/.test(j.reason || '')) {const record = N.statusRecord(s, j.id);if (record && record.after.length === 1) {el('p', '商品情報の食い違いは修正済みです。商品ページを確認して、この保留から作業を再開できます。', box);button('商品情報を確認して保留を解除・再開', async () => {await apply({ op: 'correct_status', itemId: j.id, targetEventId: record.eventId, confirmed: true });await save({ ...data, pendingSoldReport: null });taskFilter = 'all';selected = j.id;editing = null;reviewing = null;msg = '保留を解除しました。現在の商品情報で作業を再開してください。';}, box);}}}link('Shopsの商品管理画面を開く', 'https://mercari-shops.com/seller/shops/qWn7JdhbsaotJpySx9NmFF/products/' + encodeURIComponent(j.productId), box);const original = data.file.items.find((x) => x.id === j.id) || j;const age = el('strong', (j.historyRef === 'owner-pinpoint' ? 'セール開始' : j.dateBasis === 'shops' ? 'Shops登録' : '出品') + 'から ' + Math.max(0, Math.floor((Date.now() - Date.parse(j.dateBasis === 'shops' ? original.listedAt : j.listedAt)) / 86400000)) + '日', box);if (j.listedAt !== original.listedAt) el('p', P[j.platform] + '出品から ' + Math.max(0, Math.floor((Date.now() - Date.parse(j.listedAt)) / 86400000)) + '日／次回確認 ' + displayDate(j.dueAt), box);age.setAttribute('style', 'display:block;font-size:20px;color:#ffd48c;margin:8px 0');if (j.stage === 'active' || j.round > 0 && j.listedAt === original.listedAt) el('p', j.stage === 'active' ? 'セール終了 ' + SaleTiming.endInfo(j.endAt).label : '次回確認 ' + displayDate(j.dueAt), box);if(N.quietWait(j,listTime)){
       if(j.stage==='active')el('p','再告知は不要です。セール終了後に元値へ戻し、コメントを削除してください。',box);
       else if(!j.round)el('p','次回確認 '+displayDate(j.dueAt),box);
     }if (j.pinpointKey && j.stage === 'active' && j.task === 'wait') {el('p', 'セール中 ' + j.salePrice.toLocaleString() + '円 ／ 終了後に戻す元値 ' + j.normalPrice.toLocaleString() + '円', box);el('p', '終了当日に告知、期限後に価格復帰・コメント削除の作業が表示されます。', box);}if (j.reason && j.task !== 'sale_closed') el('p', N.postSaleReview(j) ? '前回のセールは終了済みです。下の3つから、次に行う作業を選んでください。' : j.reason, box);if (j.url) productPageLink(j, box, '登録済みの' + P[j.platform] + '商品ページ ↗');
@@ -386,7 +554,7 @@ if (j.task === 'stock_empty') {el('p', 'Shopsの数量0を確認・記録済み�
           p.value=prior.currentPrice??'';
           likes.value=Number.isSafeInteger(prior.likes)?bandOf(prior.likes):[lowBand,highBand].includes(prior.likesBand)?prior.likesBand:'';
           if(prior.url)address.value=prior.url;
-          compare?.restore(prior.manualMercari);
+          compare?.restore(N.sharedMercari(s,j,Date.now(),data.events,data.file)?.value);
         }else{
           saleState.value='';p.value='';likes.value='';
           el('p','今回の入力記録を特定できません。商品ページを確認して再入力してください。',box).className='notice';
@@ -441,7 +609,7 @@ if(j.ownerNext)el('p','オーナーが選んだ今回の作業です。実施後
   let restoreDraft = null,formBaseline = '';
   function fields() {return Array.from($('detail').querySelectorAll('input[aria-label],select[aria-label],textarea[aria-label]')).map((n) => ({ label: n.getAttribute('aria-label'), value: n.value }));}
   function draftEvents(d) {return Array.isArray(d?.events) ? JSON.stringify(d.events) : d?.events;}
-  function snapshot() {return { receipt: data?.file.receiptId, events: data?.events, selected, editing, ending, reviewing, pendingCsv, fields: fields() };}
+  function snapshot() {return { workDay:data?.csvWorkDay,receipt: data?.file.receiptId, events: data?.events, selected, editing, ending, reviewing, pendingCsv, fields: fields() };}
   async function temporarySave() {guardPanel();const d = snapshot();await save({ ...data, draft: d });restoreDraft = d;msg = '一時保存・読み戻し済み。このパソコンの同じブラウザで続けられます。毎日の最後は「作業終了」から結果JSONを保存・提出してください。';}
   function checkpoint() {return !!data?.draft && draftEvents(data.draft) === JSON.stringify(data.events) && JSON.stringify({ ...data.draft, events: data.events }) === JSON.stringify(snapshot()) && DB.getItem(KEY) === storedRaw;}
   // Visual guidance only: copying never records marketplace execution.
@@ -509,7 +677,10 @@ if(j.ownerNext)el('p','オーナーが選んだ今回の作業です。実施後
   function manualMercariForm(s,j,box,saleState) {
     const m=N.manualMercariItem(s,j,Date.now());
     if(!m)return null;
-    const panel=el('div','',box);
+    const shared=N.sharedMercari(s,j,Date.now(),data.events,data.file);
+    const panel=el(shared?'details':'div','',box);
+    let summary;
+    if(shared){panel.open=editing===j.id;summary=el('summary','',panel);}
     panel.style.cssText='padding:12px 16px;margin:10px 0;border-left:4px solid #82e4fc;background:#142231';
     el('strong','個人メルカリの出品状況',panel);
     el('p','未出品を確認できたら「未出品（確認済み）」を選んでください。価格の入力は不要です。',panel).className='action-note';
@@ -540,6 +711,10 @@ if(j.ownerNext)el('p','オーナーが選んだ今回の作業です。実施後
     function check(missing){
       panel.hidden=saleState.value!=='selling'&&!(j.platform==='rakuma'&&saleState.value==='old_sale');
       const v=read();
+      if(summary){
+        const amount=v.unlisted?'未出品・Shops基準':v.current?(v.sale?'セール中 '+v.current.toLocaleString()+'円（通常 '+(v.normal?.toLocaleString()||'未入力')+'円）':v.current.toLocaleString()+'円'):'未入力';
+        summary.textContent='個人メルカリ　'+amount+' ／ 本日の確認を反映・変更はこちら';
+      }
       basis.hidden=!v.unlisted;
       current.parentElement.hidden=!!v.unlisted;
       normal.parentElement.hidden=!v.sale;
@@ -555,6 +730,7 @@ if(j.ownerNext)el('p','オーナーが選んだ今回の作業です。実施後
      if(v.unlisted===true){state.value='unlisted';current.value=normal.value='';return;}
      state.value=v.sale?'sale':'normal';current.value=String(v.current);normal.value=v.sale?String(v.normal):'';
     }
+    if(shared)restore(shared.value);
     return {check,read,restore};
   }
   function productPageLink(j, parent, label) {const row = el('div', '', parent);row.style.cssText = 'margin:10px 0';if (N.identityPageURL(j.url, j.platform)) {const a = link(label, j.url, row);a.className = 'product-direct';return a;}if (j.url) el('p', '登録URLが' + P[j.platform] + 'の商品ページではありません。検索から正しい商品を開き、URLを取り直してください。', row).style.color = '#ffb955';const search = { mercari: 'https://jp.mercari.com/search?keyword=', rakuma: 'https://fril.jp/s?query=', yahoo_flea: 'https://paypayfleamarket.yahoo.co.jp/search/' };return link(P[j.platform] + 'で管理番号を検索 ↗', search[j.platform] + encodeURIComponent(j.code), row);}
@@ -597,7 +773,7 @@ if(j.ownerNext)el('p','オーナーが選んだ今回の作業です。実施後
   }
 
   let identityBlockedSelection = false;
-  async function render() {if(responsibility){try{await responsibility.prepare(currentState()?.items||[]);await responsibility.refresh();}catch{}}responsibilityBanner();await syncConfirmedIdentity();await syncIdentityDecisions();identityBlockedSelection = false;await renderView();protectResponsibilityDetail();window.dispatchEvent(new Event('ry132-owner-work-rendered'));guideSteps();guardPanel();window.RY132SaleContext?.render(identityBlockedSelection ? null : data, selected);const d = restoreDraft;restoreDraft = null;if (d && d.receipt === data?.file.receiptId && draftEvents(d) === JSON.stringify(data.events) && d.selected === selected) {for (const f of d.fields) {const n = Array.from($('detail').querySelectorAll('[aria-label]')).find((n) => n.getAttribute('aria-label') === f.label);if (n) {n.value = f.value;n.dispatchEvent(new Event('change', { bubbles: true }));}}}formBaseline = JSON.stringify(fields());}
+  async function render() {if(responsibility){try{await responsibility.prepare(currentState()?.items||[]);await responsibility.refresh();}catch{}}responsibilityBanner();await syncConfirmedIdentity();await syncIdentityDecisions();identityBlockedSelection = false;liveCopy=null;await renderView();protectResponsibilityDetail();window.dispatchEvent(new Event('ry132-owner-work-rendered'));guideSteps();guardPanel();window.RY132SaleContext?.render(identityBlockedSelection ? null : data, selected);const d = restoreDraft;restoreDraft = null;if (d && !$('detail').querySelector('[data-recovering]') && d.receipt === data?.file.receiptId && draftEvents(d) === JSON.stringify(data.events) && d.selected === selected) {for (const f of d.fields) {if((d.workDay||data.csvWorkDay)!==N.date(Date.now())&&f.label.startsWith('メルカリの'))continue;const n = Array.from($('detail').querySelectorAll('[aria-label]')).find((n) => n.getAttribute('aria-label') === f.label);if (n) {n.value = f.value;n.dispatchEvent(new Event('change', { bubbles: true }));}}}formBaseline = JSON.stringify(fields());}
   if (data?.draft && data.draft.receipt === data.file.receiptId && draftEvents(data.draft) === JSON.stringify(data.events)) {restoreDraft = data.draft;({ selected, editing, ending, reviewing, pendingCsv } = data.draft);}
 
   let syncingCsv = false;

@@ -245,19 +245,115 @@ function checkRakumaPlan(s,j,at,file,events){
  ok(date(Date.parse(j.planAt))===date(at),'確認日が変わりました。再確認してください');
  const c=live(s,j,at);
  ok(!I.issue(s,j)&&!s.items.some(k=>k.productId===j.productId&&(k.stage==='sold'||k.replyWaiting||k.replyPriority||k.stage==='reincarnating')),'商品情報・販売状態を確認し直してください');
- const manual=prior.manualMercari&&manualMercariItem(s,j,at)?prior.manualMercari:null;
+ const manual=sharedMercari(s,j,at,events,file)?.value||null;
  const refs=crossPriceBasis(s,j,at,40,manual);
  ok(refs&&price(refs.normalTarget),'メルカリの比較価格を確認し直してください。');
  const thresholdChanged=basis.threshold!==saleThreshold(c);
- const changed=thresholdChanged||refs.normalTarget!==basis.normal||!!manual!==!!prior.manualMercari;
+ const changed=thresholdChanged||refs.normalTarget!==basis.normal||!sameQuote(manual,prior.manualMercari);
  return {changed,prior,manual,thresholdChanged,normal:refs.normalTarget,was:basis.normal};
 }
+
+// A quote is local to today's receipt. Prefer the existing market record whenever
+// available. A later Mercari action or identity change invalidates the fallback.
+function sharedMercari(s,j,at,events,file){
+ const m=manualMercariItem(s,j,at);if(!m)return null;
+ const group=s.items.filter(x=>!x.identityRetired&&x.productId===j.productId&&x.code===j.code);
+ const day=date(at);
+ for(let i=events.length-1;i>=0;i--){
+  const e=events[i],time=Date.parse(e.at);if(time>at||date(time)!==day)return null;
+  if(e.itemId===m.id||e.op.startsWith('identity_')&&group.some(x=>x.id===e.itemId))return null;
+  if(!e.manualMercari||!group.some(x=>x.id===e.itemId))continue;
+  const v=e.manualMercari;
+  if(v.code!==j.code||v.itemId!==m.id)return null;
+  return {value:clone(v),at:e.at};
+ }
+ return file?.carry?sharedMercari(s,j,at,file.carry.events,file.carry.file):null;
+}
+// Derive the latest valid basis only for a prospective action. Historical
+// execute records are replayed with the quote originally used by that plan.
+function currentPlan(s,j,at,file,events){
+ if(!j?.priceAlignKind)return checkRakumaPlan(s,j,at,file,events);
+ if(j.stage!=='price')return null;
+ ok(date(Date.parse(j.planAt))===date(at),'確認日が変わりました。再確認してください。');
+ const c=live(s,j,at);
+ ok(!I.issue(s,j)&&!s.items.some(k=>k.productId===j.productId&&(k.stage==='sold'||k.replyWaiting||k.replyPriority||k.stage==='reincarnating')),'商品情報・販売状態を確認し直してください');
+ const prior=planInput(file,events,j);
+ ok(prior,'今回の入力が確認できません。商品ページで確認し直してください。');
+ const manual=sharedMercari(s,j,at,events,file)?.value||null;
+ const refs=crossPriceBasis(s,j,at,40,manual);
+ const prop=j.platform==='rakuma'?'normalTarget':'currentTarget';
+ const normal=refs?.[prop],was=j.priceAlignBasis?.[prop];
+ ok(price(normal)&&price(was),'比較元の価格を確認し直してください。');
+ const d=decisionFromBasis(j,j.before,refs),t=saleThreshold(c);
+ const thresholdChanged=!!(j.platform==='rakuma'&&prior.likesBand&&!['0-'+(t-1),t+'+'].includes(prior.likesBand));
+ const changed=thresholdChanged||d?.kind!==j.priceAlignKind||d?.target!==j.target||normal!==was||!sameQuote(manual,prior.manualMercari);
+ return {changed,normal,was,manual,prior,thresholdChanged};
+}
+function sameQuote(a,b){
+ return ['itemId','code','unlisted','sale','normal','current'].every(k=>a?.[k]===b?.[k]);
+}
+function revisePlan(p,j,at){
+ if(!p?.changed||p.thresholdChanged)return null;
+ const {id,at:originalAt,manualMercari,rakumaWait,...e}=p.prior;
+ if(date(Date.parse(originalAt))!==date(at))return null;
+ if(p.manual){e.manualMercari=p.manual;e.flowVersion=Math.max(40,e.flowVersion||0);}
+ return workEvent(e,j,at);
+}
+function workTask(j,at){
+ return j.stage==='active'?activeTask(j,at,23):j.stage;
+}
+function operationInfo(j,task){
+ const active=j.stage==='active';
+ return {code:j.code,productId:j.productId,itemId:j.id,platform:j.platform,url:j.url||'',
+  planId:j.lastEventId||'',planAt:j.planAt||'',task,
+  before:active?j.salePrice??null:j.before??null,
+  target:active?(task==='restore'?j.normalPrice:j.salePrice)??null:j.target??null,
+  endAt:active?j.endAt:task==='sale'?date(Date.parse(j.planAt)+3*DAY)+'T00:00:00+09:00':''};
+}
+function startWork(s,j,at,file,events){
+ const task=workTask(j,at);
+ if(!['price','sale','list','announce','restore'].includes(task))return null;
+ const info=operationInfo(j,task);
+ if(j.stage!=='active')ok(date(Date.parse(j.planAt))===date(at),'日付が変わりました。現在価格を確認し直してください。');
+ const c=live(s,j,at);
+ const prior=planInput(file,events,j),basis=prior&&planFacts.get(prior);
+ return {...info,startedAt:stamp(at),basis:j.priceAlignBasis||{shopsNormal:c.price,shopsCurrent:c.displayPrice??null,
+  normalTarget:basis?.normal??null,manual:prior?.manualMercari||null}};
+}
+function checkWork(s,j,w,at){
+ ok(w&&j&&w.planId&&Number.isFinite(Date.parse(w.startedAt))&&Date.parse(w.startedAt)<=at,'作業を特定できません。オーナーに確認してください。');
+ const started=Date.parse(w.startedAt),task=workTask(j,started);
+ ok(['price','sale','list','restore','announce'].includes(task)&&
+   (j.stage==='active'||date(Date.parse(j.planAt))===date(started)&&Date.parse(j.planAt)<=started),
+   '作業日時が一致しません。再実施せず保留してください。');
+ const expected=operationInfo(j,task);
+ ok(Object.keys(expected).every(k=>expected[k]===w[k]),'元の作業と一致しません。再実施せず保留してください。');
+ live(s,j,at);
+ ok(!j.identityRetired&&!I.issue(s,j)&&!s.items.some(k=>k.productId===j.productId&&
+  (k.stage==='sold'||k.stage==='reincarnating'||k.stage==='hold'||k.replyWaiting||k.replyPriority||isStockEmpty(k))),
+  '商品情報・販売状態・商談を確認してください。作業を繰り返さず保留してください。');
+ return task;
+}
+function completedFact(s,j,e,at){
+ const w=e.doneFrom;
+ keys(w,['startedAt','planId','planAt','code','productId','itemId','platform','url','task','before','target','endAt']);
+ const task=checkWork(s,j,w,at);
+ const expected=['announce','restore'].includes(task)?task:'execute';
+ ok(e.op===expected&&e.flowVersion>=38&&e.confirmed===true&&e.identityConfirmed===true&&e.conflict===false&&
+  e.saleState==='selling'&&price(w.target)&&e.currentPrice===w.target&&
+  (task==='announce'||e.price===w.target)&&(!['sale','restore','announce'].includes(task)||e.commentsConfirmed===true),
+  '商品ページの販売状態・実施価格・コメントを再確認してください。');
+ const url=e.url||j.url;
+ ok(I.pageURL(url,j.platform)&&(task==='list'||!j.url||url===j.url),'実施した商品ページのURLを確認してください。');
+ return w;
+}
 function validateNewExecution(s,e,at,file,events){
+ if(e.doneFrom)return; // completedFact checks confirmed facts separately, including replay.
  const j=s.items.find(j=>j.id===e.itemId);
  ok(!j?.rakumaSkip,'価格維持の記録があります。画面を更新してください');
- const plan=checkRakumaPlan(s,j,at,file,events);
+ const plan=currentPlan(s,j,at,file,events);
  if(!plan?.changed)return;
- ok(e.targetEventId===plan.prior.id&&e.identityConfirmed===true&&e.conflict===false&&
+ ok(!j.priceAlignKind&&e.targetEventId===plan.prior.id&&e.identityConfirmed===true&&e.conflict===false&&
     e.saleState==='selling'&&e.currentPrice===j.target&&e.price===j.target&&e.confirmed===true&&
     (j.stage!=='sale'||e.commentsConfirmed===true),
     '比較条件が変わりました。未実施なら最新条件で再判定してください。');
@@ -318,7 +414,8 @@ function validateOwnerNext(s,j,at,file){
  const p=ownerChoiceProposal(j,j.ownerNext.method,j.before);ok(p.target===j.target,'予定価格を選び直してください');return p;
 }
 
-function reduceEvent(state,e,file){const s=copyForEvent(state,e);keys(e,['id','op','at','flowVersion','itemId','fileName','fileModifiedAt','sha256','latestConfirmed','catalog','saleState','identityConfirmed','conflict','currentPrice','likes','likesBand','duplicateChecked','confirmed','commentsConfirmed','price','url','reason','eligibleConfirmed','commentStatus','commentNote','endAt','normalPrice','saleRound','targetEventId','capture','incomingId','stockChecks','pinpoint','pageEvidence','decision','manualMercari','rakumaWait']);
+function reduceEvent(state,e,file){const s=copyForEvent(state,e);keys(e,['id','op','at','flowVersion','itemId','fileName','fileModifiedAt','sha256','latestConfirmed','catalog','saleState','identityConfirmed','conflict','currentPrice','likes','likesBand','duplicateChecked','confirmed','commentsConfirmed','price','url','reason','eligibleConfirmed','commentStatus','commentNote','endAt','normalPrice','saleRound','targetEventId','capture','incomingId','stockChecks','pinpoint','pageEvidence','decision','manualMercari','rakumaWait','doneFrom']);
+if(Object.hasOwn(e,'doneFrom'))ok(e.doneFrom&&['execute','restore','announce'].includes(e.op),'実施記録の形式を確認してください');
 if(e.flowVersion>42)throw Error('この履歴は新しい版で作成されています。一時保存して再読み込みしてください。');
 if(Object.hasOwn(e,'rakumaWait'))ok(e.flowVersion===41&&e.rakumaWait===1&&['inspect','old_sale_next'].includes(e.op),'価格維持記録の版を確認してください');
 if(Object.hasOwn(e,'manualMercari'))ok(((e.op==='inspect'&&e.saleState==='selling')||(e.op==='old_sale_next'&&e.flowVersion>=40))&&e.flowVersion>=40&&e.manualMercari&&['none',undefined].includes(e.commentStatus)&&e.identityConfirmed===true&&e.conflict===false,'メルカリの比較価格は販売中の確認時だけ入力できます');const at=Date.parse(e.at);ok(Number.isFinite(at),'操作日時が不正です');
@@ -391,6 +488,8 @@ const planned=next.items.find(k=>k.id===j.id);if(!modern)planned.oldSaleBasis=c.
  Object.assign(j,{stage:'price',saleMode:'normal',salePolicy:'percent-accessory-v1',target,before:l.price,planAt:l.at,planVersion:37,planLikes:l.likes,reason:''});
  delete j.rakumaSkip;delete j.priceAlignMaintain;delete j.oldSaleBasis;
 }
+const done=e.doneFrom?completedFact(s,j,e,at):null;
+const planTime=done?Date.parse(done.startedAt):at;
 j.lastEventId=e.id;ok(!['sold','owner','hold','unlisted','reincarnating'].includes(j.stage),'終了・保留済みの仕事は変更しません');
 if(['capacity_skip','capacity_pause','capacity_delete'].includes(e.op)){
  const incoming=e.op==='capacity_skip'?j:s.items.find(k=>k.id===e.incomingId);
@@ -501,9 +600,9 @@ const yahoo17=e.flowVersion>=17&&j.platform==='yahoo_flea';let priceLimit=j.pric
  ok(price(j.target)&&j.target<e.currentPrice,'通常ルールで値下げできません。オーナー判断へ');j.before=e.currentPrice;j.planAt=e.at;return s;
 }
 if(e.op==='execute'){
- if(e.flowVersion>=38&&j.ownerNext)validateOwnerNext(s,j,at,file);
+ if(e.flowVersion>=38&&j.ownerNext){if(done)ok(ownerNextAuthorized(j,file,planTime),'オーナー作業の確認が必要です');else validateOwnerNext(s,j,at,file);}
  if(e.flowVersion>=37&&j.priceAlignKind){
-  const d=validateAlignment(s,j,at,e.flowVersion);ok(e.confirmed===true&&e.price===j.target,'表示した金額へ変更した後に記録してください');
+  const d=done?{kind:j.priceAlignKind,round:Math.max(j.yahooPriceReviewCount||0,j.priceCount||0)+1}:validateAlignment(s,j,at,e.flowVersion);ok(e.confirmed===true&&e.price===j.target,'表示した金額へ変更した後に記録してください');
   j.lastCompleted={id:e.id,kind:'price',adjustment:d.kind,price:e.price,url:e.url||j.url||'',at:e.at};
   j.normalPrice=e.price;j.stage='wait';j.dueAt=stamp(at+(j.platform==='rakuma'?7:5)*DAY);
   if(j.platform==='yahoo_flea'){j.yahooPriceReviewCount=d.round;j.priceCount++;j.round++;}
@@ -511,22 +610,23 @@ if(e.op==='execute'){
   delete j.priceAlignKind;delete j.priceAlignBasis;delete j.priceAlignManual;delete j.oldSaleBasis;delete j.ownerPriority;
   return s;
  }
- if(e.flowVersion>=31&&j.platform==='yahoo_flea'&&j.stage==='list')ok(yahooCapacityPrice(s,j,at)>YAHOO_SKIP_PRICE,'Shopsセール前価格1万円以下は新規出品をスキップしてください');
- ok(!(e.flowVersion>=7&&j.platform==='yahoo_flea'&&j.stage==='sale'),'Yahoo!フリマは再確認してください');ok(['price','sale','list'].includes(j.stage),'実施対象の仕事がありません');if(e.flowVersion>=4&&j.stage==='sale')ok(j.planVersion>= (e.flowVersion>=6?6:e.flowVersion>=5?5:4),'価格差を再確認してください');if(e.flowVersion>=3&&j.stage!=='list')ok((e.flowVersion>=38&&ownerNextAuthorized(j,file,at))||(j.restartSale&&j.planVersion>=22)||(j.countsKnown&&(j.priceCount<(e.flowVersion>=17&&j.platform==='yahoo_flea'?3:2)||(e.flowVersion>=10&&j.planVersion>=10&&j.stage==='sale'&&j.platform!=='yahoo_flea'))&&j.saleCount<2),'回数上限または回数未確認です。再確認からオーナー判断へ進めてください');const currentCatalog=live(s,j,at);if(j.oldSaleBasis)ok(currentCatalog.price===j.oldSaleBasis,'Shops価格が変わりました。古いセールの確認から計算し直してください');if(j.saleMode==='request')ok(currentCatalog.price===j.target,'Shops価格が変わりました。再確認してください');ok(e.confirmed===true&&e.price===j.target&&date(Date.parse(j.planAt))===date(at),'実施価格・確認日が一致しません。再確認してください');
+ if(!done&&e.flowVersion>=31&&j.platform==='yahoo_flea'&&j.stage==='list')ok(yahooCapacityPrice(s,j,at)>YAHOO_SKIP_PRICE,'Shopsセール前価格1万円以下は新規出品をスキップしてください');
+ ok(!(e.flowVersion>=7&&j.platform==='yahoo_flea'&&j.stage==='sale'),'Yahoo!フリマは再確認してください');ok(['price','sale','list'].includes(j.stage),'実施対象の仕事がありません');if(e.flowVersion>=4&&j.stage==='sale')ok(j.planVersion>= (e.flowVersion>=6?6:e.flowVersion>=5?5:4),'価格差を再確認してください');if(e.flowVersion>=3&&j.stage!=='list')ok((e.flowVersion>=38&&ownerNextAuthorized(j,file,planTime))||(j.restartSale&&j.planVersion>=22)||(j.countsKnown&&(j.priceCount<(e.flowVersion>=17&&j.platform==='yahoo_flea'?3:2)||(e.flowVersion>=10&&j.planVersion>=10&&j.stage==='sale'&&j.platform!=='yahoo_flea'))&&j.saleCount<2),'回数上限または回数未確認です。再確認からオーナー判断へ進めてください');const currentCatalog=live(s,j,at);if(!done&&j.oldSaleBasis)ok(currentCatalog.price===j.oldSaleBasis,'Shops価格が変わりました。古いセールの確認から計算し直してください');if(!done&&j.saleMode==='request')ok(currentCatalog.price===j.target,'Shops価格が変わりました。再確認してください');ok(e.confirmed===true&&e.price===j.target&&date(Date.parse(j.planAt))===date(planTime),'実施価格・確認日が一致しません。再確認してください');
  if(j.stage==='sale'&&j.platform!=='yahoo_flea')ok(e.commentsConfirmed===true,'セール案内投稿を確認してください');
- if(e.flowVersion>=38&&j.ownerNext){ok(ownerNextAuthorized(j,file,at),'次の販売方法を選び直してください');delete j.ownerNext;j.saleFinished=false;}delete j.oldSaleBasis;j.lastCompleted={id:e.id,kind:j.stage,price:e.price,url:e.url||j.url||'',at:e.at};
+ if(e.flowVersion>=38&&j.ownerNext){ok(ownerNextAuthorized(j,file,planTime),'次の販売方法を選び直してください');delete j.ownerNext;j.saleFinished=false;}delete j.oldSaleBasis;j.lastCompleted={id:e.id,kind:j.stage,price:e.price,url:e.url||j.url||'',at:e.at};
  if(j.stage==='list'){ok((j.platform!=='yahoo_flea'&&!e.url)||urlOK(e.url,j.platform),'新規出品した商品URLを入力してください');if(e.url)j.url=e.url;j.listedAt=e.at;j.round=0;j.saleCount=0;j.priceCount=0;j.legacySaleCount=0;j.countsKnown=true;j.previousKind=null;j.dueAt=stamp(at+(e.flowVersion>=17&&j.platform==='yahoo_flea'?5:10)*DAY);j.stage='wait';return s;}
  j.round++;if(j.stage==='sale'){
   if(e.flowVersion===42&&regularSale(j))j.startOnly=true;else delete j.startOnly;
-  delete j.rescheduledSale;delete j.rescheduledExpired;delete j.originalEndAt;delete j.lateNoticeDays;j.saleCount++;j.legacySaleCount++;j.normalPrice=j.before;j.salePrice=j.target;j.endAt=e.flowVersion>=25?date(at+3*DAY)+'T00:00:00+09:00':date(at+2*DAY)+'T22:00:00+09:00';j.announced=false;j.stage='active';}else{if(j.salePolicy==='appeal-v1')j.zeroLikeDropDone=true;j.priceCount++;j.previousKind='price';j.dueAt=stamp(at+5*DAY);j.stage='wait';}return s;
+  delete j.rescheduledSale;delete j.rescheduledExpired;delete j.originalEndAt;delete j.lateNoticeDays;j.saleCount++;j.legacySaleCount++;j.normalPrice=j.before;j.salePrice=j.target;j.endAt=done?done.endAt:e.flowVersion>=25?date(at+3*DAY)+'T00:00:00+09:00':date(at+2*DAY)+'T22:00:00+09:00';j.announced=false;j.stage='active';}else{if(j.salePolicy==='appeal-v1')j.zeroLikeDropDone=true;j.priceCount++;j.previousKind='price';j.dueAt=stamp(at+5*DAY);j.stage='wait';}return s;
 }
 if(e.op==='reschedule_sale'){ok(j.stage==='active'&&['mercari','rakuma'].includes(j.platform),'開催中または終了処理前のセールだけ変更できます');const end=Date.parse(e.endAt);ok(e.confirmed===true&&Number.isFinite(end)&&end>at,'未来の終了日時を入力してください');j.rescheduledExpired=at>=Date.parse(j.endAt)||!!(j.rescheduledExpired&&!j.announced);j.endAt=stamp(end);j.announced=false;j.rescheduledSale=true;delete j.originalEndAt;delete j.lateNoticeDays;return s;}
+if(done&&e.op==='announce'){j.announced=true;return s;}
 if(e.op==='announce'&&j.rescheduledSale){ok(j.stage==='active'&&!j.announced&&at<Date.parse(j.endAt)&&e.confirmed===true,'変更後の期限内にコメント投稿を確認してください');j.announced=true;return s;}
 if(e.op==='announce'&&e.flowVersion>=33&&j.pinpointKey&&!j.rescheduledSale){ok(j.stage==='active'&&!j.announced&&date(at)>=pinpointNoticeDate(j)&&at<Date.parse(j.endAt)&&e.confirmed===true,'終了前日の告知日からセール終了までに投稿を確認してください');j.announced=true;return s;}
 if(e.op==='announce'&&endDayNotice(j)){ok(j.stage==='active'&&!j.announced&&at<Date.parse(j.endAt)&&date(at)===date(Date.parse(j.endAt)-1)&&e.confirmed===true,'終了当日に販売状態を確認してから投稿してください');j.announced=true;return s;}
 if(e.op==='announce'){const scheduled=date(Date.parse(j.originalEndAt||j.endAt)-DAY-1);ok(j.stage==='active'&&j.platform!=='yahoo_flea'&&!j.announced&&(e.flowVersion>=19?date(at)>=scheduled:date(at)===scheduled&&at<Date.parse(j.endAt)),'前日告知の対象日ではありません');ok(e.confirmed===true,'告知の実施確認が必要です');if(e.flowVersion>=19&&date(at)>scheduled){j.originalEndAt=j.originalEndAt||j.endAt;j.endAt=date(at)+'T23:59:59.999+09:00';j.lateNoticeDays=Math.round((Date.parse(date(at))-Date.parse(scheduled))/DAY);}j.announced=true;return s;}
 if(e.op==='restore'&&e.flowVersion>=7&&j.platform==='yahoo_flea'){ok(j.stage==='active'&&at>=Date.parse(j.endAt),'終了前です');ok(e.confirmed===true&&e.identityConfirmed===true&&e.saleState==='selling'&&e.price===undefined,'販売状態を確認してください');j.previousKind='price';j.stage='wait';j.dueAt=stamp(at+5*DAY);return s;}
-if(e.op==='restore'){delete j.startOnly;if(e.flowVersion>=27&&j.platform!=='yahoo_flea'&&j.saleMode!=='request'){ok(price(j.salePrice)&&e.currentPrice===j.salePrice&&e.conflict===false,'終了前のセール価格一致と商談なしを確認してください');}j.saleFinished=true;delete j.ownerPriority;ok(j.stage==='active'&&at>=Date.parse(j.endAt),'セール終了前です');ok(e.confirmed===true&&e.identityConfirmed===true&&e.saleState==='selling'&&(j.saleMode==='request'?e.flowVersion>=4&&e.price===undefined:e.price===j.normalPrice),'販売状態と元値への復帰を確認してください');if(j.platform!=='yahoo_flea')ok(e.commentsConfirmed===true,'セール関連コメントの削除を確認してください');j.previousSaleMode=j.saleMode||'normal';j.previousKind='sale';j.stage=j.unknownRound?'owner':'wait';if(j.unknownRound)j.reason='既存セールの終了処理済み。回数未確認のため次の値下げはオーナーへ';j.dueAt=stamp(at+7*DAY);return s;}
+if(e.op==='restore'){delete j.startOnly;if(e.flowVersion>=27&&j.platform!=='yahoo_flea'&&j.saleMode!=='request'){ok(price(j.salePrice)&&e.currentPrice===(done?j.normalPrice:j.salePrice)&&e.conflict===false,'終了前のセール価格一致と商談なしを確認してください');}j.saleFinished=true;delete j.ownerPriority;ok(j.stage==='active'&&at>=Date.parse(j.endAt),'セール終了前です');ok(e.confirmed===true&&e.identityConfirmed===true&&e.saleState==='selling'&&(j.saleMode==='request'?e.flowVersion>=4&&e.price===undefined:e.price===j.normalPrice),'販売状態と元値への復帰を確認してください');if(j.platform!=='yahoo_flea')ok(e.commentsConfirmed===true,'セール関連コメントの削除を確認してください');j.previousSaleMode=j.saleMode||'normal';j.previousKind='sale';j.stage=j.unknownRound?'owner':'wait';if(j.unknownRound)j.reason='既存セールの終了処理済み。回数未確認のため次の値下げはオーナーへ';j.dueAt=stamp(at+7*DAY);return s;}
 throw Error('未対応の操作です');}
 
 // Keep reversible status snapshots in replayed state, never rewrite the event log.
@@ -613,5 +713,5 @@ function captureEvent(j,v,now){
  const listed=v.listedAt==null?null:Date.parse(v.listedAt);ok(listed===null||(Number.isFinite(listed)&&listed<=captured),'出品日時が不正です');
  return {op:'capture',itemId:j.id,capture:{format:'ry132-capture-v1',platform:j.platform,code:v.code,expectedCode:j.code,photoConfirmed:v.photoConfirmed===true,url:u.origin+u.pathname.replace(/\/$/,''),listingId:m[1],price:v.price,likes:v.likes,state:v.state,capturedAt:stamp(captured),listedAt:listed===null?null:stamp(listed)}};
 }
-const api={planInput,checkRakumaPlan,release:"20261216-shops-when-unlisted",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
+const api={currentPlan,revisePlan,sharedMercari,startWork,checkWork,planInput,checkRakumaPlan,release:"20261216-work-resume",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
