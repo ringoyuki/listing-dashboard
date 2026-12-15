@@ -122,10 +122,15 @@ function crossPriceBasis(s,j,at,version=39,manual=null){
  const m=matches[0];if(I.issue(s,m)||['sold','hold','reincarnating'].includes(m.stage))return null;
  let normal=null,current=null,source='';
  if(manual){
-  keys(manual,['itemId','code','current','normal','sale']);
+  // A confirmed absence is a separate input, never a fabricated Mercari quote.
+  keys(manual,manual.unlisted===true?['itemId','code','unlisted']:['itemId','code','current','normal','sale']);
   ok(version>=40&&manualMercariItem(s,j,at)===m&&manual.itemId===m.id&&manual.code===j.code,'比較元のメルカリ商品を確認し直してください');
-  ok(price(manual.current)&&price(manual.normal)&&(manual.sale===true?manual.normal>manual.current:manual.sale===false&&manual.normal===manual.current),'メルカリの現在価格とセール前の価格を確認してください');
-  normal=manual.normal;current=manual.current;source='メルカリの手入力価格';
+  if(manual.unlisted===true){
+   source='個人メルカリ未出品を確認（Shopsのみ）';
+  }else{
+   ok(price(manual.current)&&price(manual.normal)&&(manual.sale===true?manual.normal>manual.current:manual.sale===false&&manual.normal===manual.current),'メルカリの現在価格とセール前の価格を確認してください');
+   normal=manual.normal;current=manual.current;source='メルカリの手入力価格';
+  }
  }else if(m.stage==='unlisted')source='メルカリ未出品の記録';
  else if(m.stage==='active'&&price(m.normalPrice)&&price(m.salePrice)){normal=m.saleMode==='request'?m.salePrice:m.normalPrice;current=m.salePrice;source='メルカリの開催中セール記録';}
  // Old inspect events can end in owner review without changing the price.
@@ -140,7 +145,7 @@ function crossPriceBasis(s,j,at,version=39,manual=null){
  else if(m.stage==='wait'&&['price','list'].includes(m.lastCompleted?.kind)&&Date.parse(m.lastCompleted.correctedAt||m.lastCompleted.at)<=at&&price(m.lastCompleted.price)){normal=m.lastCompleted.price;current=m.lastCompleted.price;source='記録済みのメルカリ実施価格';}
  else if(m.saleFinished&&['wait','owner'].includes(m.stage)&&Date.parse(m.dueAt)-7*DAY<=at&&price(m.normalPrice)){normal=m.saleMode==='request'?m.salePrice:m.normalPrice;current=normal;source='記録済みのメルカリ終了処理価格';}
  else return null;
- if(m.stage!=='unlisted'&&(!price(normal)||!price(current)))return null;
+ if(m.stage!=='unlisted'&&manual?.unlisted!==true&&(!price(normal)||!price(current)))return null;
  const shopsNormal=B.basis(j.productId,at)??c.price;
  const shopsCurrent=Object.hasOwn(c,'displayPrice')?c.displayPrice:B.basis(j.productId,at)===null?c.price:null;
  if(!price(shopsNormal))return null;
@@ -502,7 +507,7 @@ if(e.op==='execute'){
   j.lastCompleted={id:e.id,kind:'price',adjustment:d.kind,price:e.price,url:e.url||j.url||'',at:e.at};
   j.normalPrice=e.price;j.stage='wait';j.dueAt=stamp(at+(j.platform==='rakuma'?7:5)*DAY);
   if(j.platform==='yahoo_flea'){j.yahooPriceReviewCount=d.round;j.priceCount++;j.round++;}
-  j.reason=(d.kind==='rakuma-return'?'下がりすぎた価格を戻しました。':d.kind==='yahoo-trim'?'2回目の端数調整を記録しました。':'メルカリ・Shopsの安い方へ合わせました。')+'次回確認 '+date(Date.parse(j.dueAt));
+  j.reason=(d.kind==='rakuma-return'?'下がりすぎた価格を戻しました。':d.kind==='yahoo-trim'?'2回目の端数調整を記録しました。':j.priceAlignManual?.unlisted===true?'Shopsの販売価格へ合わせました。':'メルカリ・Shopsの安い方へ合わせました。')+'次回確認 '+date(Date.parse(j.dueAt));
   delete j.priceAlignKind;delete j.priceAlignBasis;delete j.priceAlignManual;delete j.oldSaleBasis;delete j.ownerPriority;
   return s;
  }
@@ -608,5 +613,5 @@ function captureEvent(j,v,now){
  const listed=v.listedAt==null?null:Date.parse(v.listedAt);ok(listed===null||(Number.isFinite(listed)&&listed<=captured),'出品日時が不正です');
  return {op:'capture',itemId:j.id,capture:{format:'ry132-capture-v1',platform:j.platform,code:v.code,expectedCode:j.code,photoConfirmed:v.photoConfirmed===true,url:u.origin+u.pathname.replace(/\/$/,''),listingId:m[1],price:v.price,likes:v.likes,state:v.state,capturedAt:stamp(captured),listedAt:listed===null?null:stamp(listed)}};
 }
-const api={planInput,checkRakumaPlan,release:"20261216-plan-recheck",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
+const api={planInput,checkRakumaPlan,release:"20261216-shops-when-unlisted",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
