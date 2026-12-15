@@ -8,7 +8,11 @@ const loaded=admin?(window.NormalSales?.release||'unknown'):document.currentScri
 const files=admin?document.getElementById('files'):null;
 function guard(stale){
  if(files)files.disabled=stale;
- if(normal)window.ryNormalUpdateRequired=stale;
+ if(normal){
+  const changed=!!window.ryNormalUpdateRequired!==stale;
+  window.ryNormalUpdateRequired=stale;
+  if(changed&&stale)window.dispatchEvent(new Event('ry-normal-update'));
+ }
 }
 if(admin)guard(true);
 const params=new URL(location.href).searchParams;
@@ -24,7 +28,7 @@ function show(version){
  banner=document.createElement('div');banner.id='tool-update-notice';banner.setAttribute('role','status');
  banner.style.cssText='position:sticky;top:0;z-index:1000;background:#fff1b8;color:#422006;padding:10px 16px;font:600 15px/1.6 system-ui;border-bottom:2px solid #eab308;box-sizing:border-box;width:100%';
  const work=location.pathname.endsWith('/single-work.html');
- banner.textContent=work?'ツールが更新されました。「一時保存」を押してから再読み込みしてください。毎日の最後は「作業終了」から結果JSONを保存・提出してください。':'ツールが更新されました。作業中のデータを保存してから、再読み込みしてください。';
+ banner.textContent=work?'更新があります。作業済みなら再変更・再投稿せず実施記録だけを保存してください。新しい作業の前に「一時保存」→ 再読み込みをお願いします。':'ツールが更新されました。作業中のデータを保存してから、再読み込みしてください。';
  if(admin)banner.textContent='取込画面を更新してください。Ctrl＋Shift＋R で再読み込み後、結果JSONを選び直してください。';
  document.body.prepend(banner);
 }
