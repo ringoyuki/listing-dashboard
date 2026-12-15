@@ -1,6 +1,16 @@
 /* Update notice only: never reload automatically or modify work data. */
 (()=>{'use strict';
-const loaded=document.currentScript.dataset.release;
+const admin=location.pathname.endsWith('/owner-work.html');
+const normal=location.pathname.endsWith('/single-work.html')&&new URL(location.href).searchParams.get('normal')==='1';
+// The owner entry HTML can outlive a rules release. Check the engine actually
+// executing in this document, with one existing periodic request per page.
+const loaded=admin?(window.NormalSales?.release||'unknown'):document.currentScript.dataset.release;
+const files=admin?document.getElementById('files'):null;
+function guard(stale){
+ if(files)files.disabled=stale;
+ if(normal)window.ryNormalUpdateRequired=stale;
+}
+if(admin)guard(true);
 const params=new URL(location.href).searchParams;
 const scope=location.pathname+'|'+(params.get('worker')||'')+'|'+(params.get('owner')||'');
 const key='ry_update_notice:'+scope,pending=key+':pending';
@@ -9,12 +19,13 @@ function write(k,v){try{localStorage.setItem(k,v);}catch{}}
 let banner;
 function show(version){
  if(!version||version===loaded)return;
- write(pending,version);
+ guard(true);write(pending,version);
  if(banner)return;
  banner=document.createElement('div');banner.id='tool-update-notice';banner.setAttribute('role','status');
  banner.style.cssText='position:sticky;top:0;z-index:1000;background:#fff1b8;color:#422006;padding:10px 16px;font:600 15px/1.6 system-ui;border-bottom:2px solid #eab308;box-sizing:border-box;width:100%';
  const work=location.pathname.endsWith('/single-work.html');
  banner.textContent=work?'ツールが更新されました。「一時保存」を押してから再読み込みしてください。毎日の最後は「作業終了」から結果JSONを保存・提出してください。':'ツールが更新されました。作業中のデータを保存してから、再読み込みしてください。';
+ if(admin)banner.textContent='取込画面を更新してください。Ctrl＋Shift＋R で再読み込み後、結果JSONを選び直してください。';
  document.body.prepend(banner);
 }
 async function start(){
@@ -26,11 +37,23 @@ async function start(){
  const loadedAssets=assetList(document);
  let checking=false,last=0;
  async function check(){if(document.hidden||checking||Date.now()-last<60000)return;checking=true;last=Date.now();try{
+ if(admin){
+  const reply=await fetch('tool-release.json?update_check='+Date.now(),{cache:'no-store'});
+  if(!reply.ok)throw Error('release');
+  const version=(await reply.json()).version;
+  if(!version)throw Error('version');
+  if(version!==loaded)show(version);
+  else {guard(false);if(banner){banner.remove();banner=null;}}
+  return;
+ }
  const page=await fetch(location.pathname+'?update_check='+Date.now(),{cache:'no-store'});
  if(page.ok){const doc=new DOMParser().parseFromString(await page.text(),'text/html'),v=doc.querySelector('script[data-release]')?.dataset.release,assets=assetList(doc);
  if(v&&(v!==loaded||assets!==loadedAssets))show(v!==loaded?v:'assets:'+assets);
- else if(v===loaded&&assets===loadedAssets&&banner){banner.remove();banner=null;}}
- }catch{}finally{checking=false;}}
+ else if(v===loaded&&assets===loadedAssets&&banner){guard(false);banner.remove();banner=null;}}
+ }catch{if(admin&&files?.disabled){
+   show('unverified');
+   if(banner)banner.textContent='取込画面の版を確認できません。接続を確認して再読み込みしてください。';
+  }}finally{checking=false;}}
 
  setInterval(check,60000);document.addEventListener('visibilitychange',check);window.addEventListener('focus',check);check();
 }
