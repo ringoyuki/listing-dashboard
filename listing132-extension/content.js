@@ -57,14 +57,15 @@ for(const key of ['url','state']){fields[key].input.readOnly=false;fields[key].i
 saleSelect.value='selling';const copyReason=document.createElement('p');copyReason.setAttribute('role','status');details.insertBefore(bulk,intro.nextSibling);details.insertBefore(copyReason,bulk);details.insertBefore(status,bulk.nextSibling);let selectedProduct=null,identitySignature='';
 const pin=document.createElement('div');pin.hidden=true;pin.className='pinpoint';pin.setAttribute('role','status');section.append(pin);
 style.textContent+='.pinpoint{line-height:1.55;font-size:14px}.pinpoint h3{font-size:15px;margin:6px 0;color:#116475}.pinpoint strong{font-size:18px;display:block}.pinpoint p{margin:7px 0;overflow-wrap:anywhere}.pinpoint .sub{font-size:12px;color:#4b6370}.pinpoint .note{background:#e9f5f4;border-left:3px solid #16758a;padding:9px}.pinpoint .warning{background:#fff1e8;border-left:3px solid #ac4315;color:#862f10;padding:9px}';
+let pinTag='';
 function showPinpoint(){
  const ref=selectedProduct,here=RY132CaptureTest.identify(location.href);
  const shop=here?.platform==='shops'&&ref?.shop&&ref.shop===here.listing_id;
  const use=ref?.mode==='pinpoint'&&(here?.platform==='mercari'||shop);
  pin.hidden=!use;details.hidden=!!use;
- if(!use)return false;
+ if(!use){pinTag='';pin.replaceChildren();return false;}
  bulk.disabled=true;photoConfirmed.checked=false;
- const lines=document.createDocumentFragment();
+ const lines=document.createDocumentFragment();let buttons=null;
  function line(tag,text,cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;lines.append(n);}
  line('h3','ピンポイントセール ｜ '+(shop?'Shops照合':'メルカリ'));
  if(panelVersion)line('p','出品管理132　v'+panelVersion,'sub');
@@ -87,13 +88,30 @@ function showPinpoint(){
    else if(state==='売り切れ')line('p','売り切れです。オーナー画面で「売却済み」を記録してください。','warning');
    else if(ref.phase==='history')line('p','開始記録があります。再投稿せず、オーナー画面で次の作業を確認してください。','note');
    else if(state!=='販売中'||!price)line('p','販売状態と価格を商品ページで確認してください。','warning');
-   else if(ref.phase==='start')line('p','オーナー画面の金額とコメントを使います。両方済んだら「実施済みを保存して次へ」。','note');
+   else if(ref.phase==='start'){
+    if(!ref.plan)line('p','オーナー画面を一時保存して再読み込みし、この候補を選び直してください。','warning');
+    else if(!canCopyDaily(ref,price,state))line('p','価格または期限が変わりました。オーナー画面で再確認してください。','warning');
+    else{
+     buttons=document.createElement('div');lines.append(buttons);
+     line('p','価格を変更してからコメントを投稿し、作業画面で実施済みを保存してください。','note');
+    }
+   }
    else line('p','現在価格といいね数を確認し、オーナー画面の案内に従ってください。','note');
    if(ref.phase==='start'&&state==='販売中')line('p','変更・投稿済みなら繰り返さないでください。','sub');
   }
  }
  const refreshPin=document.createElement('button');refreshPin.type='button';refreshPin.textContent='表示を再確認';refreshPin.onclick=()=>{acquire(true);checkCopy();readSelectedProduct();};lines.append(refreshPin);
- if(pin.textContent!==lines.textContent)pin.replaceChildren(lines);
+ const tag=JSON.stringify([lines.textContent,ref,!!buttons]);
+ if(pinTag!==tag){
+  if(buttons){
+   const {area,body}=makeWorkArea(),p=ref.plan;buttons.append(area);
+   renderWork(body,{code:ref.code,id:ref.id,platform:'mercari',actions:[
+    {label:'金額 '+p.price.toLocaleString('ja-JP')+'円をコピー',text:String(p.price)},
+    {label:'セールコメントをコピー',text:p.comment}
+   ]},ref);
+  }
+  pin.replaceChildren(lines);pinTag=tag;
+ }
  return true;
 }
 const photoLabel=document.createElement('label'),photoConfirmed=document.createElement('input');photoConfirmed.type='checkbox';photoConfirmed.style.width='auto';photoLabel.append(photoConfirmed,document.createTextNode('写真一致を確認済み'));photoLabel.hidden=true;details.insertBefore(photoLabel,bulk.nextSibling);photoConfirmed.addEventListener('change',checkCopy);const identityNotice=document.createElement('p');identityNotice.setAttribute('role','alert');details.insertBefore(identityNotice,bulk.nextSibling);function identityProblem(){const id=RY132CaptureTest.identify(fields.url.input.value),actual=fields.code.input.value.trim();if(!selectedProduct||selectedProduct.mode==='pinpoint'||Date.now()-selectedProduct.at>1800000)return '';if(!actual)return '管理番号を確認してください';if(selectedProduct.code!==actual)return '番号不一致。Shopsの写真を確認してください。通常作業の選択は '+selectedProduct.code+' ／ このページ '+actual+'。';if(id&&selectedProduct.platform!==id.platform)return '販路が違います：ツールで同じ販路を選んでください';return '';}
@@ -110,10 +128,95 @@ if(candidates.length===1){candidates[0].click();setTimeout(()=>{acquire(true);ch
 intro.textContent='内容を確認 → まとめてコピー\n→ ツールへ貼り付け';intro.style.whiteSpace='pre-line';hint.textContent='不足・間違いは欄に直接入力できます。手で直した値は再取得でも保持します。販売状態はコメントも確認してください。';
 style.textContent+=':host{width:300px}section{padding:10px}.field-label{margin-top:5px}.row input{padding:5px}.row button{padding:6px 4px;width:60px}.action{margin-top:8px;padding:8px}.refresh{margin-top:6px;padding:6px}';
 
-const workArea=document.createElement('details');workArea.hidden=true;workArea.open=true;workArea.style.cssText='border:1px solid #16758a;border-radius:6px;padding:8px;margin:10px 0';
-const workTitle=document.createElement('summary');workTitle.textContent='次の価格・セール文';const workBody=document.createElement('div');workArea.append(workTitle,workBody);bulk.after(workArea);
+function makeWorkArea(){
+ const area=document.createElement('details');area.open=true;
+ area.style.cssText='border:1px solid #16758a;border-radius:6px;padding:8px;margin:10px 0';
+ const title=document.createElement('summary');title.textContent='次の価格・セール文';
+ const body=document.createElement('div');area.append(title,body);return {area,body};
+}
+const {area:workArea,body:workBody}=makeWorkArea();workArea.hidden=true;bulk.after(workArea);
+function dayJst(){return new Date(Date.now()+9*3600000).toISOString().slice(0,10);}
+function canCopyDaily(ref,price,state){
+ const plan=ref?.plan,here=RY132CaptureTest.identify(location.href);
+ return !contextExpired&&here?.platform==='mercari'&&ref.mode==='pinpoint'&&ref.phase==='start'&&plan&&
+  here.listing_id===ref.id&&plan.id===ref.id&&plan.code===ref.code&&ref.code===pageCode&&plan.shop===ref.shop&&
+  ref.source&&Date.now()-ref.at<1800000&&plan.day===dayJst()&&plan.end>=plan.day&&
+  state==='販売中'&&[plan.base,plan.price].includes(Number(price))&&!!plan.comment;
+}
+function confirmDaily(ref){
+ const key='ry132_daily_check:'+crypto.randomUUID();
+ return new Promise(resolve=>{
+  let done=false;
+  function finish(ok){
+   if(done)return;
+   done=true;clearTimeout(timer);
+   try{chrome.storage.onChanged.removeListener(listen);chrome.storage.local.remove(key).catch(()=>{});}catch{}
+   resolve(ok);
+  }
+  function listen(changes,area){
+   const answer=changes[key]?.newValue;
+   if(area==='local'&&typeof answer?.ok==='boolean')finish(answer.ok);
+  }
+  const timer=setTimeout(()=>finish(false),8500);
+  chrome.storage.onChanged.addListener(listen);
+  chrome.storage.local.set({[key]:{source:ref.source,at:ref.at}}).catch(()=>finish(false));
+ });
+}
+async function checkLiveCopy(ref,b,isPrice){
+ const ok=await confirmDaily(ref);
+ const fresh=(await chrome.storage.local.get('ry132_selected_product_v1')).ry132_selected_product_v1;
+ acquire();checkCopy();
+ const price=fields.price.input.value;
+ return ok&&b.isConnected&&!pin.hidden&&JSON.stringify(fresh)===JSON.stringify(ref)&&
+   canCopyDaily(ref,price,fields.state.input.value)&&!dirty.has('price')&&
+   (!isPrice||Number(price)===ref.plan.base);
+}
+// Both workflows share layout, preview, ordering, copy and feedback. Only the
+// normal dashboard consumes step receipts. Neither copy completes a listing.
+function renderWork(body,job,daily=null){
+ body.replaceChildren();
+ const label=document.createElement('p');label.textContent=job.code+'／作業指示';body.append(label);
+ const notice=document.createElement('p');notice.setAttribute('role','status');notice.hidden=true;
+ let copying=false;
+ for(const [i,a]of job.actions.entries()){
+  if(job.saleContext?.role==='OWNER'&&job.platform==='mercari'&&/コメントをコピー$/.test(a.label)&&!a.label.includes('報告'))continue;
+  const b=document.createElement('button');b.type='button';b.textContent=a.label;b.style.marginTop='8px';
+  const atTarget=daily&&i===0&&Number(fields.price.input.value)===daily.plan.price;
+  if(atTarget){b.disabled=true;b.textContent='現在の表示価格 '+daily.plan.price.toLocaleString('ja-JP')+'円';}
+  b.onclick=async()=>{
+   if(copying||b.disabled||!b.isConnected)return;
+   copying=true;notice.hidden=true;
+   try{
+    if(daily){
+     b.textContent='確認中…';
+     if(!await checkLiveCopy(daily,b,i===0)){
+      b.textContent=a.label;notice.textContent='コピーを停止しました。オーナー画面で候補・金額を確認してください。';notice.hidden=false;return;
+     }
+    }
+    await navigator.clipboard.writeText(a.text);
+    if(!daily)await chrome.storage.local.set({['ry132_copy_receipt:'+job.id]:{signature:JSON.stringify([job.code,job.id,job.day,job.actions]),index:i,at:Date.now()}});
+    b.textContent='✓ コピーしました';b.animate([{background:'#70d69a'},{background:'#21844c'}],{duration:650});
+    clearTimeout(b._reset);b._reset=setTimeout(()=>b.textContent='✓ '+a.label,1500);
+   }catch{b.textContent='コピーできませんでした';}
+   finally{copying=false;}
+  };
+  body.append(b);
+  if(a.label.includes('コメント')){
+   const more=document.createElement('details'),summary=document.createElement('summary'),p=document.createElement('p');
+   p.textContent=a.text;p.style.whiteSpace='pre-wrap';summary.textContent='コメント全文を見る';more.append(summary,p);body.append(more);
+  }
+ }
+ body.append(notice);
+ if(!daily)RY132SaleAIUI.mount(body,job,()=>fields.state.input.value==='販売中'&&fields.code.input.value.trim()===job.code);
+}
 let workSignature='';
-window.addEventListener('ry132-work-data',e=>{const job=e.detail;const id=RY132CaptureTest.identify(location.href);const valid=job&&id?.listing_id===job.id&&id?.platform===(job.platform||'mercari');const sig=JSON.stringify(valid?job:null);if(sig===workSignature)return;workSignature=sig;workBody.replaceChildren();workArea.hidden=!valid;if(!valid)return;workArea.open=true;const label=document.createElement('p');label.textContent=job.code+'／作業指示';workBody.append(label);for(const [i,a]of job.actions.entries()){if(job.saleContext?.role==='OWNER'&&job.platform==='mercari'&&/コメントをコピー$/.test(a.label)&&!a.label.includes('報告'))continue;const b=document.createElement('button');b.textContent=a.label;b.style.marginTop='8px';b.onclick=async()=>{try{await navigator.clipboard.writeText(a.text);await chrome.storage.local.set({['ry132_copy_receipt:'+job.id]:{signature:JSON.stringify([job.code,job.id,job.day,job.actions]),index:i,at:Date.now()}});b.textContent='✓ コピーしました';b.animate([{background:'#70d69a'},{background:'#21844c'}],{duration:650});setTimeout(()=>b.textContent='✓ '+a.label,1500);}catch{b.textContent='コピーできませんでした';}};const p=document.createElement('p');p.textContent=a.text;p.style.whiteSpace='pre-wrap';workBody.append(b);if(a.label.includes('コメント')){const more=document.createElement('details'),summary=document.createElement('summary');summary.textContent='コメント全文を見る';more.append(summary,p);workBody.append(more);}}RY132SaleAIUI.mount(workBody,job,()=>fields.state.input.value==='販売中'&&fields.code.input.value.trim()===job.code);});
+window.addEventListener('ry132-work-data',e=>{
+ const job=e.detail,id=RY132CaptureTest.identify(location.href);
+ const valid=job&&id?.listing_id===job.id&&id?.platform===(job.platform||'mercari');
+ const sig=JSON.stringify(valid?job:null);if(sig===workSignature)return;
+ workSignature=sig;workBody.replaceChildren();workArea.hidden=!valid;if(!valid)return;
+ workArea.open=true;renderWork(workBody,job);
+});
 bulk.addEventListener('click',()=>{if(bulk.disabled||!workArea.hidden)return;workArea.hidden=false;workArea.open=true;workBody.textContent='ツールへ貼り付け → 次へ。決まった価格・セール文をここに表示します。';});
 
 acquire();checkCopy();let timer;new MutationObserver(records=>{if(records.every(r=>r.target===host||host.contains(r.target)))return;clearTimeout(timer);timer=setTimeout(()=>{acquire();checkCopy();},400);}).observe(document.body,{childList:true,subtree:true,characterData:true});

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "出品管理132",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "permissions": [
     "storage"
   ],

@@ -154,6 +154,29 @@
     const controls = el('div', '', box);controls.className = 'daily-actions';
     copy(String(d.price), '金額 ' + d.price.toLocaleString() + '円をコピー', controls, false);
     copy(text, 'セールコメントをコピー', controls, false);
+    // The extension can request validation only. The dashboard never performs
+    // clipboard operations, posting or completion on behalf of another tab.
+    controls.dataset.ryPlan = JSON.stringify({code:c.code,id:c.listingId,shop:c.shopProductId,
+      base:c.currentPrice,price:d.price,end:d.endDate,day:D.day(now),comment:text});
+    controls.addEventListener('ry132-check-pin-copy',async e=>{
+      const nonce=e.detail;
+      if(typeof nonce!=='string'||!/^[a-f0-9-]{36}$/.test(nonce))return;
+      function current(){
+        if(window.ryNormalUpdateRequired||window.RY132Saving||!opened||section.hidden||!controls.isConnected||
+           active?.key!==r.key||!pendingRow(r)||DB.getItem(D.KEY)!==raw||
+           controls.querySelector('button:disabled')||Number(amount.value)!==d.price||end.value!==d.endDate||
+           D.day(Date.now())!==D.day(now))throw Error('作業画面で候補と金額を再確認してください。');
+      }
+      let ok=false;
+      try {
+        current();
+        await OwnerResponsibility.assertOwner(c);
+        current();
+        const fresh=D.proposal(c,getContext());
+        ok=!fresh.blocked&&fresh.round===p.round&&(stored||fresh.amount===d.price)&&D.comment(c,d)===text;
+      }catch{ok=false;}
+      controls.dispatchEvent(new CustomEvent('ry132-pin-copy-checked',{detail:JSON.stringify({nonce,ok})}));
+    });
     for (const field of [amount, end]) field.addEventListener('input', () => {for (const b of controls.querySelectorAll('button')) b.disabled = true;status.textContent = '金額・期限を保存すると、コピーする文面も更新されます。';});
     el('p', '価格変更・コメント投稿が終わったら、下のボタンで次の商品へ進みます。', box).className = 'daily-note';
     button('実施済みを保存して次へ', async () => {const latest=D.proposal(c,getContext());if(latest.blocked)throw Error(latest.blocked);const d = { price: Number(amount.value), endDate: end.value, round: latest.round || 0 };const pending = rows().filter(pendingRow),i = pending.findIndex((x) => x.key === r.key);await save(D.finish(state, key, d));await syncCompleted();await window.RY132OwnerWork.refresh();reviewKey = null;active = pending[i + 1] || pending.find((x) => x.key !== r.key) || null;render();status.textContent = syncError || c.code + ' を実施済みに保存し、終了予定を通常作業へ登録しました。';section.scrollIntoView({ block: 'start' });}, box).className = 'daily-finish';

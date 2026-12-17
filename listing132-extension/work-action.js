@@ -17,6 +17,55 @@ function button(label,text){const b=document.createElement('button');b.textConte
 function show(job){currentJob=job;const capture=!isTool&&document.getElementById('ry132-capture-test-host');if(capture&&capture.style.display!=='none'){capture.style.visibility='';window.dispatchEvent(new CustomEvent('ry132-work-data',{detail:job}));host.style.display='none';return;}const sig=JSON.stringify(job);if(sig===shown)return;shown=sig;box.replaceChildren();host.style.display=job?'':'none';if(!job)return;const h=document.createElement('h3');h.textContent=job.code+'／'+(names[job.platform]||'メルカリ')+(job.mode==='new'?'の新規出品':'の次の作業');box.append(h);for(const a of job.actions){button(a.label,a.text);const p=document.createElement('p');p.textContent=a.text;box.append(p);}const n=document.createElement('p');n.textContent=job.mode==='new'?'出品が終わったら、商品URLをコピーして作業ツールに入力してください。':'コピー後、対象欄へ貼り付けて確認してください。コピーは作業完了の記録ではありません。';box.append(n);}
 // The normal list stays mounted behind the owner's pinpoint workspace.
 // Only describe the active card here. Never publish its hidden neighbour's actions.
+const dailySource=isTool?crypto.randomUUID():null;
+const reqPrefix='ry132_daily_check:';
+function readDailyPlan(card,code,id,shop){
+ try{
+  const controls=card.querySelector('.daily-actions'),data=JSON.parse(controls.dataset.ryPlan);
+  if(!shop||data.code!==code||data.id!==id||data.shop!==shop||!Number.isSafeInteger(data.price)||
+     data.price<300||!Number.isSafeInteger(data.base)||data.base<=data.price||
+     data.price!==Number(card.querySelector('.daily-fields input[type=number]').value)||
+     data.end!==card.querySelector('.daily-fields input[type=date]').value||
+     !data.comment||data.comment!==card.querySelector('details pre').textContent||
+     controls.querySelectorAll('button:enabled').length!==2||document.querySelector('#tool-update-notice'))return null;
+  return data;
+ }catch{return null;}
+}
+// Respond only from the tab that published this exact selection. No price or
+// comment is written into the request. A missing or changed tab fails closed.
+if(isTool)chrome.storage.onChanged.addListener((changes,area)=>{
+ if(area!=='local')return;
+ for(const [key,change] of Object.entries(changes)){
+  const question=change.newValue;
+  if(!key.startsWith(reqPrefix)||question?.source!==dailySource)continue;
+  const nonce=key.slice(reqPrefix.length);
+  if(!/^[a-f0-9-]{36}$/.test(nonce))continue;
+  const panel=document.querySelector('#owner-daily:not([hidden])');
+  const controls=panel?.querySelector('.daily-workspace:not([hidden]) .daily-card .daily-actions');
+  function same(){
+   const ref=panel&&!panel.hidden&&panel.isConnected&&pinpointContext(panel);
+   return !!ref?.plan&&JSON.stringify(['pinpoint',{...ref,at:0}])===contextSignature;
+  }
+  async function reply(ok){
+   try{
+    const live=await chrome.storage.local.get([key,'ry132_selected_product_v1']);
+    if(live[key]?.source!==dailySource)return;
+    const ref=live.ry132_selected_product_v1;
+    await chrome.storage.local.set({[key]:{ok:!!(ok&&ref?.source===dailySource&&ref.at===question.at&&same())}});
+   }catch{}
+  }
+  if(!controls||!same()){reply(false);continue;}
+  function checked(event){
+   let response;try{response=JSON.parse(event.detail);}catch{return;}
+   if(response?.nonce!==nonce)return;
+   clearTimeout(timer);controls.removeEventListener('ry132-pin-copy-checked',checked);
+   reply(response.ok===true);
+  }
+  const timer=setTimeout(()=>controls.removeEventListener('ry132-pin-copy-checked',checked),8000);
+  controls.addEventListener('ry132-pin-copy-checked',checked);
+  controls.dispatchEvent(new CustomEvent('ry132-check-pin-copy',{detail:nonce}));
+ }
+});
 function pinpointContext(section){
  const cards=section.querySelectorAll('.daily-workspace:not([hidden]) .daily-card');
  if(cards.length!==1)return null;
@@ -28,7 +77,7 @@ function pinpointContext(section){
  const phase=card.querySelector('strong')?.textContent==='売却済み・作業終了'?'sold':
    card.querySelectorAll('h3').length>1?'history':
    card.querySelector('.daily-finish:not(:disabled)')&&!card.querySelector('.daily-actions button:disabled')?'start':'check';
- return {mode:'pinpoint',platform:'mercari',id:listings[0].id,shop,code,phase,at:Date.now()};
+ return {mode:'pinpoint',platform:'mercari',id:listings[0].id,shop,code,phase,source:dailySource,plan:phase==='start'?readDailyPlan(card,code,listings[0].id,shop):null,at:Date.now()};
 }
 let stopped=false;async function refresh(){if(stopped)return;try{await refreshActive();}catch(e){if(/Extension context invalidated/i.test(String(e))){stopped=true;show(null);}}}
 async function refreshActive(){
@@ -57,7 +106,7 @@ if(isTool){
 const heading=detail.querySelector('h2')?.textContent||'',code=heading.split('／')[0].trim();const platform={'メルカリ':'mercari','ラクマ':'rakuma','Yahoo!フリマ':'yahoo_flea'}[heading.split('／')[1]];const context=platform&&code?{code,platform,at:Date.now()}:null;const cs=JSON.stringify(context&&{...context,at:0});if(cs!==contextSignature){contextSignature=cs;await chrome.storage.local.set({ry132_selected_product_v1:context});}const link=detail.querySelector('a.product-direct');const url=link?.href||'';const target=identity(url),id=target?.id;const actions=[];
 for(const b of detail.querySelectorAll('button[data-copy-step]')){if(b.disabled)continue;const label=(b.dataset.stepLabel||b.textContent).replace(/^[①②③④⑤⑥⑦⑧]\s*/,'').replace(/^(?:✓\s*|次は\s*)/,''),price=label.match(/^(?:金額|元値)\s*([\d,]+)円をコピー$/);if(b.dataset.copyText)actions.push({label,text:b.dataset.copyText});else if(price)actions.push({label,text:price[1].replace(/,/g,'')});else if(b.nextElementSibling?.tagName==='DETAILS'){const text=b.nextElementSibling.querySelector('p')?.textContent;if(text)actions.push({label,text});}else if(label.startsWith('ブランドをコピー：'))actions.push({label,text:label.split('：').slice(1).join('：')});}
 const creating=!!detail.querySelector('a.listing-open');const source=detail.querySelector('a.listing-open')?.href||'';const newJob=creating&&platform&&actions.length?{code,id:'new:'+platform+':'+code,platform,url:source,actions,mode:'new',createdAt:Date.now(),day:new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'})}:null;const newSig=JSON.stringify(newJob&&{...newJob,createdAt:0});if(newSig!==newSignature){newSignature=newSig;await chrome.storage.local.set({[NEW]:newJob});}if(newJob)await syncCopies(newJob);const job=target?.platform===platform&&id&&/^[A-D]\d+(?:_\d+)*$/.test(code)&&actions.length?{code,id,platform,url,actions,createdAt:Date.now(),day:new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'})}:null;if(job&&platform==='mercari'&&detail.dataset.saleContext){try{const c=JSON.parse(detail.dataset.saleContext);RY132SaleAI.validate(c);if(c.code===code&&c.listingId===id&&job.actions.some(a=>a.text===c.fallback))job.saleContext=c;}catch{}}const sig=JSON.stringify({id,job:job&&{...job,createdAt:0}});await syncCopies(job);if(sig===last)return;last=sig;show(job);if(target&&target.platform===platform)await chrome.storage.local.set({[jobKey(target)]:job});
-}else{const target=identity(location.href);if(!target){const platform=((location.hostname==='paypayfleamarket-sec.yahoo.co.jp'&&/^\/item\/add\/?$/.test(location.pathname))||(location.hostname==='paypayfleamarket.yahoo.co.jp'&&/^\/sell\/?$/.test(location.pathname)))?'yahoo_flea':location.hostname==='fril.jp'&&/^\/item\/new\/?$/.test(location.pathname)&&document.querySelector('textarea')?'rakuma':null;const job=(await chrome.storage.local.get(NEW))[NEW];const texts=[...document.querySelectorAll('textarea')].map(e=>e.value||'').join('\n');const codes=texts.match(/[A-E]\d+(?:_\d+)*/g)||[];const valid=platform&&job?.platform===platform&&job.mode==='new'&&codes.length>0&&codes.every(code=>code===job.code)&&Date.now()-job.createdAt<1800000&&job.day===new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'});show(valid?job:null);return;}const job=(await chrome.storage.local.get(jobKey(target)))[jobKey(target)];const valid=job&&job.id===target.id&&(job.platform||'mercari')===target.platform&&Date.now()-job.createdAt<1800000&&job.day===new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'});show(valid?job:null);}}
+}else{const target=identity(location.href);if(!target){const platform=((location.hostname==='paypayfleamarket-sec.yahoo.co.jp'&&/^\/item\/add\/?$/.test(location.pathname))||(location.hostname==='paypayfleamarket.yahoo.co.jp'&&/^\/sell\/?$/.test(location.pathname)))?'yahoo_flea':location.hostname==='fril.jp'&&/^\/item\/new\/?$/.test(location.pathname)&&document.querySelector('textarea')?'rakuma':null;const job=(await chrome.storage.local.get(NEW))[NEW];const texts=[...document.querySelectorAll('textarea')].map(e=>e.value||'').join('\n');const codes=texts.match(/[A-E]\d+(?:_\d+)*/g)||[];const valid=platform&&job?.platform===platform&&job.mode==='new'&&codes.length>0&&codes.every(code=>code===job.code)&&Date.now()-job.createdAt<1800000&&job.day===new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'});show(valid?job:null);return;}const info=await chrome.storage.local.get([jobKey(target),'ry132_selected_product_v1']);if(target.platform==='mercari'&&info.ry132_selected_product_v1?.mode==='pinpoint'){show(null);return;}const job=info[jobKey(target)];const valid=job&&job.id===target.id&&(job.platform||'mercari')===target.platform&&Date.now()-job.createdAt<1800000&&job.day===new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'});show(valid?job:null);}}
 if(isTool)document.addEventListener('ry132-work-complete',async e=>{await chrome.storage.local.set({[NEW]:null});const target=identity(e.detail?.url);if(!target)return;await chrome.storage.local.set({[jobKey(target)]:null,['ry132_copy_receipt:'+target.id]:null});if(currentJob?.id===target.id&&currentJob.platform===target.platform)show(null);});
 
 if(isTool){
@@ -72,5 +121,5 @@ if(isTool){
  document.addEventListener('auxclick',onDailyLink,true);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.hasFocus()){contextSignature='';refresh();}});
 }
-let timer;new MutationObserver(rs=>{if(rs.every(r=>r.target===host||host.contains(r.target)))return;clearTimeout(timer);timer=setTimeout(refresh,250);}).observe(document.body,{subtree:true,childList:true,...(isTool?{attributes:true,attributeFilter:['hidden','disabled']}: {})});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&Object.keys(changes).some(k=>k===NEW||k.startsWith(KEY)||k.startsWith('ry132_copy_receipt:')))refresh();});document.addEventListener('input',()=>{if(!isTool){clearTimeout(timer);timer=setTimeout(refresh,250);}});window.addEventListener('focus',()=>{if(isTool)contextSignature='';refresh();});window.addEventListener('popstate',refresh);let route=location.href;setInterval(()=>{if(route!==location.href){route=location.href;refresh();}},500);if(!isTool)setInterval(refresh,30000);refresh();
+let timer;new MutationObserver(rs=>{if(rs.every(r=>r.target===host||host.contains(r.target)))return;clearTimeout(timer);timer=setTimeout(refresh,250);}).observe(document.body,{subtree:true,childList:true,...(isTool?{attributes:true,attributeFilter:['hidden','disabled']}: {})});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&Object.keys(changes).some(k=>k===NEW||(!isTool&&k==='ry132_selected_product_v1')||k.startsWith(KEY)||k.startsWith('ry132_copy_receipt:')))refresh();});document.addEventListener('input',()=>{if(!isTool){clearTimeout(timer);timer=setTimeout(refresh,250);}});window.addEventListener('focus',()=>{if(isTool)contextSignature='';refresh();});window.addEventListener('popstate',refresh);let route=location.href;setInterval(()=>{if(route!==location.href){route=location.href;refresh();}},500);if(!isTool)setInterval(refresh,30000);refresh();
 })();
