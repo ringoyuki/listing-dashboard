@@ -39,6 +39,9 @@ if(location.hostname==='paypayfleamarket-sec.yahoo.co.jp'&&/^\/item\/add\/?$/.te
  const note=document.createElement('p');note.textContent='この完了画面のURLではなく、商品ページのURLを入力してください。';box.append(note);return;
 }
 if(isTool){
+ // Selection is shared by all dashboard tabs. A tab refreshing behind the
+ // product page must not replace the last selection made by the operator.
+ if(document.hidden||!document.hasFocus())return;
  const daily=document.querySelector('#owner-daily:not([hidden])');
  if(daily&&new URL(location.href).searchParams.get('worker')==='OWNER'){
   const context=pinpointContext(daily);
@@ -57,5 +60,17 @@ const creating=!!detail.querySelector('a.listing-open');const source=detail.quer
 }else{const target=identity(location.href);if(!target){const platform=((location.hostname==='paypayfleamarket-sec.yahoo.co.jp'&&/^\/item\/add\/?$/.test(location.pathname))||(location.hostname==='paypayfleamarket.yahoo.co.jp'&&/^\/sell\/?$/.test(location.pathname)))?'yahoo_flea':location.hostname==='fril.jp'&&/^\/item\/new\/?$/.test(location.pathname)&&document.querySelector('textarea')?'rakuma':null;const job=(await chrome.storage.local.get(NEW))[NEW];const texts=[...document.querySelectorAll('textarea')].map(e=>e.value||'').join('\n');const codes=texts.match(/[A-E]\d+(?:_\d+)*/g)||[];const valid=platform&&job?.platform===platform&&job.mode==='new'&&codes.length>0&&codes.every(code=>code===job.code)&&Date.now()-job.createdAt<1800000&&job.day===new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'});show(valid?job:null);return;}const job=(await chrome.storage.local.get(jobKey(target)))[jobKey(target)];const valid=job&&job.id===target.id&&(job.platform||'mercari')===target.platform&&Date.now()-job.createdAt<1800000&&job.day===new Date().toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'});show(valid?job:null);}}
 if(isTool)document.addEventListener('ry132-work-complete',async e=>{await chrome.storage.local.set({[NEW]:null});const target=identity(e.detail?.url);if(!target)return;await chrome.storage.local.set({[jobKey(target)]:null,['ry132_copy_receipt:'+target.id]:null});if(currentJob?.id===target.id&&currentJob.platform===target.platform)show(null);});
 
-if(isTool)document.addEventListener('ry132-sale-context-ready',refresh);let timer;new MutationObserver(rs=>{if(rs.every(r=>r.target===host||host.contains(r.target)))return;clearTimeout(timer);timer=setTimeout(refresh,250);}).observe(document.body,{subtree:true,childList:true,...(isTool?{attributes:true,attributeFilter:['hidden','disabled']}: {})});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&Object.keys(changes).some(k=>k===NEW||k.startsWith(KEY)||k.startsWith('ry132_copy_receipt:')))refresh();});document.addEventListener('input',()=>{if(!isTool){clearTimeout(timer);timer=setTimeout(refresh,250);}});window.addEventListener('focus',()=>{if(isTool)contextSignature='';refresh();});window.addEventListener('popstate',refresh);let route=location.href;setInterval(()=>{if(route!==location.href){route=location.href;refresh();}},500);if(!isTool)setInterval(refresh,30000);refresh();
+if(isTool){
+ document.addEventListener('ry132-sale-context-ready',refresh);
+ // Publish the current card before a new tab takes focus, even if the
+ // preceding render is still inside the mutation observer's debounce.
+ function onDailyLink(e){
+  if(!e.isTrusted||!e.target.closest?.('#owner-daily:not([hidden]) .daily-card a.daily-link'))return;
+  contextSignature='';refresh();
+ }
+ document.addEventListener('click',onDailyLink,true);
+ document.addEventListener('auxclick',onDailyLink,true);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.hasFocus()){contextSignature='';refresh();}});
+}
+let timer;new MutationObserver(rs=>{if(rs.every(r=>r.target===host||host.contains(r.target)))return;clearTimeout(timer);timer=setTimeout(refresh,250);}).observe(document.body,{subtree:true,childList:true,...(isTool?{attributes:true,attributeFilter:['hidden','disabled']}: {})});chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&Object.keys(changes).some(k=>k===NEW||k.startsWith(KEY)||k.startsWith('ry132_copy_receipt:')))refresh();});document.addEventListener('input',()=>{if(!isTool){clearTimeout(timer);timer=setTimeout(refresh,250);}});window.addEventListener('focus',()=>{if(isTool)contextSignature='';refresh();});window.addEventListener('popstate',refresh);let route=location.href;setInterval(()=>{if(route!==location.href){route=location.href;refresh();}},500);if(!isTool)setInterval(refresh,30000);refresh();
 })();
