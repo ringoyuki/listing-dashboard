@@ -103,6 +103,8 @@ function renderNotFound(code, title) {
       + '</div>';
   }).join('');
 
+  if (window.RYBaseLinks) rows += window.RYBaseLinks.row({code:code, title:title});
+
   return warn
     + '<div class="rcard">'
     + '<div class="rcard-info" style="border-color:rgba(239,68,68,.3)">'

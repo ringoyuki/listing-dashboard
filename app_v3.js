@@ -401,6 +401,8 @@ function renderCard(item, searchCode, searchTitle) {
       + '</div>';
   }).join('');
 
+  if (window.RYBaseLinks) rows += window.RYBaseLinks.row(item);
+
   // ★ 全部開くボタン：item.id のみ渡す（タイトルの特殊文字でJSが壊れる問題を修正）
   var sUrl = (item.urls && item.urls['mercari_shops']) ? item.urls['mercari_shops'] : '';
 
