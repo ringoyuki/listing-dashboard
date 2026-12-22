@@ -627,21 +627,16 @@ function parseCsv(text){
 function runImport(){
   if(!pendingRows.length) return;
   var added=0,updated=0;
+  // 転生出品の旧商品と新商品を混ぜない。旧形式の保存分はShops URLからIDを補う。
+  var byListing = new Map();
+  items.forEach(function(item){
+    var url = item.urls && item.urls.mercari_shops || '';
+    var match = !item.shopItemId && String(url).match(/\/products?\/([a-zA-Z0-9_-]+)\/?(?:[?#].*)?$/);
+    var id = item.shopItemId || (match && match[1]);
+    if (id) byListing.set(id + '|' + item.code, item);
+  });
   pendingRows.forEach(function(row){
-    // 管理番号で検索。CHECKの場合はShops商品IDで検索（重複防止）
-    var ex = null;
-    if (row.code !== 'CHECK') {
-      ex = items.find(function(i){ return i.code === row.code; });
-    } else if (row.shopItemId) {
-      ex = items.find(function(i){
-        // ① shopItemIdが一致（新しいエントリー）
-        if (i.shopItemId === row.shopItemId) return true;
-        // ② shopItemIdがなくてもURLにitemIdが含まれる（古いエントリー）
-        var url = i.urls && i.urls['mercari_shops'];
-        if (url && url.endsWith('/' + row.shopItemId)) return true;
-        return false;
-      });
-    }
+    var ex = row.shopItemId && byListing.get(row.shopItemId + '|' + row.code);
     if(ex){
       // Shopsの最終更新日時は、ブランド・配送設定だけの修正でも変わる。
       // 価格・記号の作業間隔は、それらの設定修正ではリセットしない。
@@ -809,7 +804,7 @@ function checkErrors() {
     var stock = parseInt(item.stock) || 0;
     
     // 無視する条件1：在庫0の商品（非公開・公開問わず、在庫0のものはすべて無視）
-    if (stock <= 0) return;
+    if (item.csvAbsent || stock <= 0) return;
     
     // 無視する条件2：私物（管理番号に入力があり、かつアルファベットが含まれていない場合）
     if (item.code && item.code !== 'CHECK' && !/[a-zA-Z]/.test(item.code)) return;
