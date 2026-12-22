@@ -1,0 +1,59 @@
+/* Shops CSV / top search page only */
+.rd-panel {
+  max-width:828px; margin:20px auto 0; width:calc(100% - 32px);
+  background:var(--bg2); border:1px solid var(--bd); border-radius:12px;
+  font-size:.92rem; line-height:1.55; overflow-wrap:anywhere;
+}
+.rd-panel summary {
+  display:flex; align-items:center; gap:12px; list-style:none; cursor:pointer;
+  padding:14px 18px; border-radius:12px; color:var(--tx);
+}
+.rd-panel summary::-webkit-details-marker { display:none }
+.rd-panel summary:hover { background:var(--bg3) }
+.rd-caption { font-size:1.02rem; font-weight:700; margin-right:auto }
+#rd-count:not(:empty) {
+  display:inline-block; margin-left:5px; padding:1px 9px; font-size:.82rem;
+  color:#d4ceff; background:#352f55; border-radius:20px; vertical-align:1px;
+}
+.rd-guide,#rd-source,.rd-meta,.rd-note { color:#b5b6ce; font-size:.84rem }
+.rd-toggle { width:9px; height:9px; border:solid #b9aeff; border-width:0 2px 2px 0; transform:rotate(45deg); margin:0 3px 4px 0 }
+.rd-panel[open] .rd-toggle { transform:rotate(225deg); margin-bottom:-4px }
+.rd-body { border-top:1px solid var(--bd); padding:14px 18px }
+.rd-toolbar,#rd-filters { display:flex; flex-wrap:wrap; gap:7px; align-items:center }
+.rd-toolbar { justify-content:space-between; margin:12px 0 10px }
+.rd-panel button,#rd-find,.rd-open {
+  font:inherit; font-size:.86rem; line-height:1.5; border-radius:7px;
+  border:1px solid var(--bd2); color:var(--tx); background:var(--bg3);
+  padding:7px 11px; cursor:pointer;
+}
+.rd-panel button[aria-pressed=true] { background:#3d346c; color:#f3f1ff; border-color:var(--pur2) }
+#rd-find { width:205px; max-width:100%; cursor:text; background:var(--bg) }
+#rd-find::placeholder { color:#a6a6c1 }
+.rd-panel :is(summary,button,a,input):focus-visible { outline:2px solid #bfb4ff; outline-offset:2px }
+.rd-panel button:hover,.rd-open:hover { border-color:#bfb4ff }
+.rd-note { margin-bottom:12px }
+.rd-item {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto;
+  gap:10px 16px; align-items:center; padding:14px 0; border-top:1px solid var(--bd);
+}
+.rd-item:last-child { padding-bottom:4px }
+.rd-id { color:#cdc6ff; font-size:.95rem; margin-right:10px }
+.rd-title { color:var(--tx); margin:3px 0; font-weight:500 }
+.rd-status { font-weight:600; font-size:.83rem; background:#2d3040; color:#d3d6ea;
+  border-radius:6px; padding:4px 9px; white-space:nowrap }
+.rd-status[data-stock=positive] { color:#ffd394; background:#442f1d }
+.rd-status[data-stock=zero] { color:#a9ebe0; background:#193b37 }
+.rd-check { color:#ffd394 }
+.rd-open { color:#dcd5ff; text-decoration:none; white-space:nowrap; background:#282442; border-color:#504973 }
+#rd-more { margin-top:10px; width:100% }
+.rd-panel { scroll-margin-top:112px }
+.rd-panel[open] + #results .welcome { display:none }
+@media (max-width:640px) {
+  .rd-guide { display:none }
+  .rd-body,.rd-panel summary { padding:12px }
+  .rd-item { grid-template-columns:1fr auto; gap:8px }
+  .rd-info { grid-column:1/-1 }
+  .rd-status { justify-self:start }
+  #rd-find { width:100% }
+  #rd-filters button { padding:6px 8px }
+}

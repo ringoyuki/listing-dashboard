@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="style.css?v=20261126-align-search">
   <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
   <script>emailjs.init("v4_FoQtSLS1iANLLK");</script>
+  <link rel="stylesheet" href="relist_drafts.css?v=20261222-relist-drafts">
 </head>
 <body>
 
@@ -72,6 +73,26 @@
         <label style="cursor:pointer; display:flex; align-items:center; gap:4px;"><input type="checkbox" id="filter-sold" checked onchange="doSearch()"> 📦 売り切れ</label>
       </div>
     </div>
+
+    <details id="relist-drafts" class="rd-panel">
+      <summary>
+        <span class="rd-caption">転生出品の下書き <span id="rd-count"></span></span>
+        <span class="rd-guide">Shopsの非公開商品を整理</span>
+        <span class="rd-toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="rd-body">
+        <p id="rd-source" role="status"></p>
+        <div id="rd-tools" hidden>
+          <div class="rd-toolbar">
+            <div id="rd-filters" role="group" aria-label="下書きの在庫で絞り込み"></div>
+            <input type="search" id="rd-find" placeholder="管理番号・商品名" aria-label="下書きの管理番号・商品名で検索">
+          </div>
+          <p class="rd-note">Z番号の非公開商品と、同じ管理番号で再出品した旧商品が対象です。削除前にShopsで新しい出品と旧商品の在庫を確認してください。</p>
+          <div id="rd-list" role="list" aria-label="転生出品の下書き一覧"></div>
+          <button id="rd-more" type="button" hidden>続きを表示</button>
+        </div>
+      </div>
+    </details>
 
     <!-- 結果 -->
     <main id="results" class="results">
@@ -338,7 +359,8 @@
 <script src="shared_work_launch.js?v=20261119-ablinks"></script>
 <script src="single_catalog_bridge.js?v=20261222-shops-relist"></script><script src="single_front_sync.js?v=20261119"></script>
 </body>
-<script src="single_daily_core.js"></script><script src="shops_csv_core.js"></script><script src="single_work_core.js"></script><script src="shared_shops_csv.js?v=20261120-navigation-names2"></script><script src="csv_freshness.js?v=20261222-shops-relist"></script><script src="listing_status_summary.js?v=20261120-navigation-names2"></script><script src="search_helpers.js?v=20261203-result-categories"></script><script defer src="update_notice.js?v=20261203-result-categories" data-release="20261222-shops-relist"></script></html>
+<script src="single_daily_core.js"></script><script src="shops_csv_core.js"></script><script src="single_work_core.js"></script><script src="shared_shops_csv.js?v=20261120-navigation-names2"></script><script src="csv_freshness.js?v=20261222-shops-relist"></script><script src="listing_status_summary.js?v=20261120-navigation-names2"></script><script src="search_helpers.js?v=20261203-result-categories"></script><script defer src="relist_drafts.js?v=20261222-relist-drafts"></script>
+<script defer src="update_notice.js?v=20261203-result-categories" data-release="20261222-relist-drafts"></script></html>
 
 
 
