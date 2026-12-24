@@ -465,13 +465,21 @@ function staffConflict(s,p,j){
 function installStaffBatch(s,e,file){
  const b=e.batch;
  keys(b,['format','assignee','receiptId','baseLength','through','items']);
- ok(!s.staffBatch&&e.flowVersion===44&&b.format==='ry-staff-pin-v1'&&['A','B'].includes(file.assignee)&&
+ const second=b.format==='ry-staff-pin-v2';
+ ok(second ? s.staffBatch?.total===30&&!s.staffBatch.second : !s.staffBatch&&b.format==='ry-staff-pin-v1',
+    '第1弾、第2弾の順に各1回だけ読み込んでください');
+ ok(e.flowVersion===44&&['A','B'].includes(file.assignee)&&
     b.assignee===file.assignee&&file.receiptId===b.receiptId,'担当・受付番号を確認してください。二重の取込はできません');
  ok(b.through==='2026-12-31'&&date(Date.parse(e.at))<=b.through&&Number.isSafeInteger(b.baseLength)&&
     b.baseLength>0&&Number(e.id.split(':').pop())>b.baseLength,'配布時点の作業履歴または期間を確認してください');
  ok(Array.isArray(b.items)&&b.items.length===30,'配布件数が合いません');
  for(const key of ['url','code','productId'])ok(new Set(b.items.map(p=>p[key])).size===b.items.length,'候補の重複があります');
- const blocked=[];
+ const offset=second?s.staffBatch.total:0,blocked=second?s.staffBatch.blocked.slice():[];
+ if(second){
+  const prior=s.items.filter(k=>k.staffPick).map(k=>k.staffPick);
+  ok(!b.items.some(p=>blocked.includes(p.code)||prior.some(q=>q.code===p.code||q.url===p.url||q.productId===p.productId)),
+    '第1弾と重複する商品があります。追加を中止しました');
+ }
  for(const [index,p] of b.items.entries()){
   keys(p,['code','title','url','productId','price','target','hook','expected','listedAt']);
   ok(/^[A-E]\d+(?:_\d+)*$/.test(p.code)&&/^[a-zA-Z0-9]+$/.test(p.productId)&&
@@ -490,9 +498,9 @@ function installStaffBatch(s,e,file){
     previousKind:null,normalPrice:p.price};
    s.items.push(j);
   }
-  Object.assign(j,{stage:'wait',dueAt:e.at,reason:'',staffPick:{...p,index}});
+  Object.assign(j,{stage:'wait',dueAt:e.at,reason:'',staffPick:{...p,index:index+offset}});
  }
- s.staffBatch={through:b.through,blocked,total:b.items.length};return s;
+ s.staffBatch={through:b.through,blocked,total:offset+b.items.length,...(second?{second:true}:{})};return s;
 }
 function checkStaffPick(s,j,at){
  const p=j.staffPick;
@@ -857,5 +865,5 @@ function captureEvent(j,v,now){
  const listed=v.listedAt==null?null:Date.parse(v.listedAt);ok(listed===null||(Number.isFinite(listed)&&listed<=captured),'出品日時が不正です');
  return {op:'capture',itemId:j.id,capture:{format:'ry132-capture-v1',platform:j.platform,code:v.code,expectedCode:j.code,photoConfirmed:v.photoConfirmed===true,url:u.origin+u.pathname.replace(/\/$/,''),listingId:m[1],price:v.price,likes:v.likes,state:v.state,capturedAt:stamp(captured),listedAt:listed===null?null:stamp(listed)}};
 }
-const api={pinpointChoice,pinpointLimit,soldChannels,currentPlan,revisePlan,sharedMercari,startWork,checkWork,planInput,checkRakumaPlan,release:"20261224-staff-pin-v1",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
+const api={pinpointChoice,pinpointLimit,soldChannels,currentPlan,revisePlan,sharedMercari,startWork,checkWork,planInput,checkRakumaPlan,release:"20261224-staff-pin-v2",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
