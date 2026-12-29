@@ -188,7 +188,7 @@ function startOnly(j,now){
 }
 function quietWait(j,now){
  return j.task==='wait'&&!j.replyPriority&&!j.replyWaiting&&
-  (startOnly(j,now)||(j.stage==='active'&&!!j.pinpointKey)||(j.stage==='wait'&&!!j.rakumaSkip));
+  (j.staffDeferred||startOnly(j,now)||(j.stage==='active'&&!!j.pinpointKey)||(j.stage==='wait'&&!!j.rakumaSkip));
 }
 function skipRakumaDrop(s,j,e,c,at,basis,previous){
  // A low band (0–1 or 0–2) is not proof of zero. Never use an old capture.
@@ -465,7 +465,9 @@ function staffConflict(s,p,j){
 // A batch adds instructions only. Keep the historical v1/v2 reducer unchanged.
 function addRecurringPicks(s,e,file){
  const b=e.batch,at=Date.parse(e.at);
- keys(b,['format','assignee','receiptId','baseLength','through','items','batchId']);
+ keys(b,['format','assignee','receiptId','baseLength','through','items','batchId','keepWaiting']);
+ const queued=b.keepWaiting===true;
+ ok(!Object.hasOwn(b,'keepWaiting')||queued,'待機設定が不正です');
  ok(e.flowVersion===45&&b.format==='ry-staff-pin-v3'&&['A','B','OWNER'].includes(file.assignee)&&
     b.assignee===file.assignee&&b.receiptId===file.receiptId,'担当・受付番号を確認してください');
  ok(typeof b.batchId==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(b.batchId),'追加番号が不正です');
@@ -482,16 +484,17 @@ function addRecurringPicks(s,e,file){
  const blocked=[],skip=(p,reason)=>blocked.push({code:p.code,reason});
  let accepted=0;
  for(const p of b.items){
-  validateStaffItem(p);
+  validateStaffItem(p,queued);
   const j=s.items.find(k=>k.productId===p.productId&&k.platform==='mercari');
   if(staffConflict(s,p,j)||s.items.some(k=>k!==j&&k.productId===p.productId&&(k.replyPriority||k.ownerNext||I.issue(s,k)))){
    skip(p,'別の出品・他販路を確認');continue;
   }
   if(j){
-   const closed=j.saleFinished&&j.previousKind==='sale'&&at>=Date.parse(j.dueAt);
+   const closed=j.saleFinished&&j.previousKind==='sale'&&(at>=Date.parse(j.dueAt)||
+     queued&&Number.isFinite(Date.parse(j.dueAt))&&date(Date.parse(j.dueAt))<=b.through);
    const repeat=j.staffPick&&j.staffStarted&&j.pinpointKey==='staff:'+j.id&&j.stage==='wait'&&closed;
    const idle=!j.staffPick&&(!j.pinpointKey||j.pinpointKey==='staff:'+j.id&&closed)&&
-     (j.stage==='owner'&&closed||j.stage==='wait'&&at>=Date.parse(j.dueAt)&&(!j.saleFinished||closed));
+     (j.stage==='owner'&&closed||j.stage==='wait'&&(at>=Date.parse(j.dueAt)||queued&&closed)&&(!j.saleFinished||closed));
    if(!(repeat||idle)||j.ownerNext||j.replyWaiting||j.replyPriority||j.identityRetired||j.unknownRound||
       j.deletedListing||j.listingSkipped||I.issue(s,j)||j.code!==p.code||j.url!==p.url||
       (j.lastEventId||'')!==p.expected||j.normalPrice!==p.price){
@@ -505,10 +508,14 @@ function addRecurringPicks(s,e,file){
    skip(p,'本日のCSVで商品・在庫を確認');continue;
   }
   const item=j||newStaffItem(p);
+  const eligibleAt=queued&&j&&Date.parse(j.dueAt)>at?j.dueAt:e.at;
+  if(queued&&date(nextStaffTime({staffPick:{...p,eligibleAt}},at))>b.through){
+   skip(p,'開始期限までに待機が明けません');continue;
+  }
   if(!j)s.items.push(item);
   delete item.pinpointKey;
-  Object.assign(item,{stage:'wait',dueAt:e.at,reason:'',staffStarted:false,saleFinished:false,
-   staffPick:{...p,index:offset+accepted,batchId:b.batchId,through:b.through}});
+  Object.assign(item,{stage:'wait',dueAt:eligibleAt,reason:'',staffStarted:false,saleFinished:false,
+   staffPick:{...p,index:offset+accepted,batchId:b.batchId,through:b.through,...(queued?{eligibleAt}:{})}});
   accepted++;
  }
  ok(accepted>0,'追加なし。重複、対応中、待機中、商品・在庫の変更などで全件対象外です。元の作業は変わりません');
@@ -517,8 +524,23 @@ function addRecurringPicks(s,e,file){
  if(file.assignee!=='OWNER')s.staffBatch={...(prior||{through:b.through,blocked:[]}),total:offset+accepted};
  return s;
 }
-function validateStaffItem(p){
-  keys(p,['code','title','url','productId','price','target','hook','expected','listedAt']);
+// A three-day sale must leave the following day for restoration before Shops starts.
+function nextStaffTime(j,now){
+ const p=j.staffPick;
+ if(!p?.eligibleAt||j.staffStarted)return now;
+ let t=Math.max(now,Date.parse(p.eligibleAt));
+ const d=p.shopsSale;
+ if(d&&date(t+3*DAY)>=d[0]&&date(t)<=d[1])t=Date.parse(d[1]+'T00:00:00+09:00')+DAY;
+ return t;
+}
+function validateStaffItem(p,queued=false){
+  keys(p,['code','title','url','productId','price','target','hook','expected','listedAt',...(queued?['shopsSale']:[])]);
+  if(queued&&Object.hasOwn(p,'shopsSale')){
+   const d=p.shopsSale;
+   ok(Array.isArray(d)&&d.length===2&&d.every(x=>typeof x==='string'&&/^\d{4}-\d\d-\d\d$/.test(x)&&
+    Number.isFinite(Date.parse(x+'T00:00:00+09:00'))&&date(Date.parse(x+'T00:00:00+09:00'))===x)&&d[0]<=d[1],
+    'Shopsの期間を確認してください');
+  }
   ok(/^[A-E]\d+(?:_\d+)*$/.test(p.code)&&/^[a-zA-Z0-9]+$/.test(p.productId)&&
     /^https:\/\/jp\.mercari\.com\/item\/m\d+$/.test(p.url)&&Number.isFinite(Date.parse(p.listedAt))&&
     typeof p.title==='string'&&p.title&&typeof p.hook==='string'&&p.hook.length<=150&&typeof p.expected==='string'&&
@@ -570,6 +592,7 @@ function checkStaffPick(s,j,at){
  const p=j.staffPick;
  ok(p&&!j.staffStarted&&['wait','sale'].includes(j.stage)&&date(at)<=pickThrough(s,j),
    '開始対象外です。追加の値下げはしないでください');
+ ok(nextStaffTime(j,at)<=at,'セールの待機中です。変更せず次の商品へ進んでください');
  ok(j.url===p.url&&j.productId===p.productId&&j.code===p.code&&!j.replyWaiting&&!j.identityRetired&&
    !I.issue(s,j)&&!staffConflict(s,p,j),'商品情報・他販路の状況が変わりました。保留してください');
  const c=live(s,j,at);
@@ -582,7 +605,9 @@ function staffDue(s,rows,now){
   if(!s.staffBatch&&!j.staffPick)continue;
   if(j.stage==='active'||['hold','sold','sold_elsewhere','stock_empty','reincarnating','identity_retired'].includes(j.task))continue;
   if(j.staffPick&&!j.staffStarted&&['wait','sale'].includes(j.stage)&&date(now)<=pickThrough(s,j)){
-   j.task=j.stage==='sale'&&date(Date.parse(j.planAt))===date(now)?'sale':'inspect';
+   const next=nextStaffTime(j,now);
+   if(next>now){j.dueAt=stamp(next);j.task='wait';j.staffDeferred=true;}
+   else j.task=j.stage==='sale'&&date(Date.parse(j.planAt))===date(now)?'sale':'inspect';
   }else if(j.staffPick&&!j.staffStarted&&j.stage==='sale')j.task='staff_expired';
   else j.task='staff_parked';
  }
@@ -933,5 +958,5 @@ function captureEvent(j,v,now){
  const listed=v.listedAt==null?null:Date.parse(v.listedAt);ok(listed===null||(Number.isFinite(listed)&&listed<=captured),'出品日時が不正です');
  return {op:'capture',itemId:j.id,capture:{format:'ry132-capture-v1',platform:j.platform,code:v.code,expectedCode:j.code,photoConfirmed:v.photoConfirmed===true,url:u.origin+u.pathname.replace(/\/$/,''),listingId:m[1],price:v.price,likes:v.likes,state:v.state,capturedAt:stamp(captured),listedAt:listed===null?null:stamp(listed)}};
 }
-const api={appendWithState,pickThrough,pinpointChoice,pinpointLimit,soldChannels,currentPlan,revisePlan,sharedMercari,startWork,checkWork,planInput,checkRakumaPlan,release:"20261229-recurring-pin-v3",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
+const api={appendWithState,nextStaffTime,pickThrough,pinpointChoice,pinpointLimit,soldChannels,currentPlan,revisePlan,sharedMercari,startWork,checkWork,planInput,checkRakumaPlan,release:"20261229-single-queue-1",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
