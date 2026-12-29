@@ -38,6 +38,7 @@ function reconfirm(s,key,currentPrice,likes,now=Date.now(),priorSaleClosed=false
 function finish(s,key,d,now=Date.now()){const r=queue(s).find(r=>r.key===key);ok(r&&!r.completed,'未実施の候補を選んでください');validateDraft(r.c,d,now);const next=markDone(s,key,true,now);next.drafts[key]={...d,basePrice:r.c.currentPrice};next.completed[key]={...next.completed[key],price:d.price,endDate:d.endDate,basePrice:r.c.currentPrice,code:r.c.code,url:r.c.url,round:d.round||0};return next;}
 function history(c,context,now=Date.now()){
  const matches=(context?.records||[]).flatMap(r=>r.items.filter(j=>j.platform==='mercari'&&(j.code===c.code||j.productId===c.shopProductId||itemId(j.url)===c.listingId)).map(j=>({role:r.role,j})));
+ if(matches.some(m=>m.j.staffPick?.batchId))return {blocked:'追加JSONで担当済みです。二重に開始しないでください。'};
  const owned=context?.ownerProductIds?.includes(c.shopProductId),others=matches.filter(m=>m.role!=='OWNER');
  if(!matches.length&&owned&&c.priorSale)others.push({role:c.priorSale.sourceRole,j:{...c.priorSale,platform:'mercari'}});
  if(others.length&&!owned)return {blocked:others[0].role+'さんの担当です。オーナー担当への反映を待っています',other:true};
