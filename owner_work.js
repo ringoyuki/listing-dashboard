@@ -44,7 +44,7 @@ function card(el,r){
  if(logs[k]){add(art,'b','記録済み ｜ '+logs[k].result);return}
  if(stamp.slice(0,10)!==today()||Object.values(logs).some(f=>f.id===id&&f.changed)){add(art,'b','再確認待ち ｜ 古い統計または変更履歴あり');return}
  add(art,'b',plan==='維持'?'価格維持':plan+'引き案 → '+price.toLocaleString()+'円');add(art,'div',why);
- function btn(t,fn){const b=add(art,'button',t);b.onclick=()=>{try{if(localStorage.getItem(key)!==raw||localStorage.getItem(logKey)!==original||today()!==stamp.slice(0,10))throw Error('更新があります。再読み込みしてください');fn(b)}catch(e){alert(e.message)}}}
+ function btn(t,fn){const b=add(art,'button',t);b.onclick=()=>{try{if((localStorage.getItem(key)||'[]')!==raw||(localStorage.getItem(logKey)||'{}')!==original||today()!==stamp.slice(0,10))throw Error('更新があります。再読み込みしてください');fn(b)}catch(e){alert(e.message)}}}
  if(plan!=='維持')btn('金額コピー',b=>navigator.clipboard.writeText(String(price)).then(()=>b.textContent='コピー済み・未記録').catch(()=>alert('コピーできませんでした')));
  function record(result,changed){
  if(!confirm(code+' '+result+' を記録しますか？'))return;
@@ -68,7 +68,7 @@ for(const r of lines){
  if(id&&map.has(id)){if(map.get(id)!==JSON.stringify(r))throw Error('同じ商品の値が不一致です');continue}
  if(id)map.set(id,JSON.stringify(r));batch.push(r)
 }
-if(!batch.length||!map.size||batch[0][0]<(rows[0]?.[0]||'')||localStorage.getItem(key)!==raw)throw Error('空・古い統計または別画面の更新です');
+if(!batch.length||!map.size||batch[0][0]<(rows[0]?.[0]||'')||(localStorage.getItem(key)||'[]')!==raw)throw Error('空・古い統計または別画面の更新です');
 const out=JSON.stringify(batch);localStorage.setItem(key,out);if(localStorage.getItem(key)!==out)throw Error('保存失敗');q('textarea').value='';render()
 }catch(e){status.textContent=e.message}};
 q('#rxOut').onclick=()=>{read();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([original],{type:'application/json'}));a.download='個人メルカリ検証_'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
