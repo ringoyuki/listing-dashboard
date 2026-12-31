@@ -628,7 +628,7 @@ function work(art,r){
  valid();const at=new Date().toISOString(),out=JSON.stringify({...logs,[id+'/'+at+'/'+stage]:{...data,at,stage,result,changed}});
  localStorage.setItem(logKey,out);if(localStorage.getItem(logKey)!==out)throw Error('保存失敗');render()
  }
- function act(t,f,s,c=false,limit=Infinity){btn(t,()=>{if(!confirm(f.code+' ｜ '+t+' でよろしいですか？'))return;if(Date.now()>=limit){render();return}save(f,t,s,c)})}
+ function act(t,f,s,c=false,limit=Infinity){btn(t,b=>{if(!b.dataset.confirmed){b.dataset.confirmed='1';b.textContent='確定する ｜ '+f.code+' '+t;const cancel=add(art,'button','確認を取り消す');cancel.onclick=()=>render();return}if(Date.now()>=limit){render();return}save(f,t,s,c)})}
  if(last?.stage==='sold'){label('売却済み ｜ 併売停止を確認');return}
  const f=pending(last)?last:null;
  if(f){
