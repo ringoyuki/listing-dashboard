@@ -18,15 +18,16 @@
       }
       box.append(summary);const time = document.createElement('p');time.textContent = v.receivedAt ? '最終結果保存日時 ' + v.exportedAt + '／取込 ' + v.receivedAt : '指示のみ登録。結果は未受領です。';box.append(time);$('results').append(box);}}$('files').onchange = async () => {const messages = [];const list = [];for (const f of $('files').files) {try {list.push({ name: f.name, x: JSON.parse(await f.text()) });} catch (e) {messages.push(f.name + '：読込失敗');}}list.sort((a, b) => (a.x.type === 'instruction' ? 0 : 1) - (b.x.type === 'instruction' ? 0 : 1));for (const { name, x } of list) {try {if (x.format === 'ry-owner-bundle-v1') {if (!x.records || Array.isArray(x.records)) throw Error('まとめJSONの形式が違います');await window.RYOwner.save(OwnerBundle.merge(data, x.records));messages.push('オーナー用JSONを読み込みました。担当情報と履歴を更新しました');continue;}if (x.format==='ry-staff-pin-v3') throw Error(x.assignee==='OWNER'?'②「オーナーの作業を開く」で上部のJSONボタンから追加してください。':'ご本人の作業画面から追加してください。ここでは作業後の結果JSONを読み込みます。');if (!N.filenameMatches(x, name)) throw Error('ファイル名が一致しません');const id = x.receiptId,old = data[id];let next;if (x.type === 'instruction') {N.instruction(x);if (old && JSON.stringify(old.file) !== JSON.stringify(x)) throw Error('登録済み指示と異なります');next = old || { file: x, events: [] };} else {if (!old) throw Error('この受付の指示JSONを先に読み込んでください');const got = RYReplenish.receive(old, x, name);next = { ...old, events: got.events, receivedAt: new Date().toISOString(), exportedAt: x.exportedAt };if (got.duplicate) messages.push(label(x.assignee) + '：同じ結果は二重処理しません');}if (DB.getItem(key) !== raw) throw Error('別の画面で更新されました。再読込してください');if (!next.noticeCountedIds && RYReplenish.summary(next).notify) next.noticeCountedIds = RYReplenish.processed(next.file, next.events);const all = RYReplenish.linkReceipt(data, x.type === 'instruction' ? x : next.file, next),out = JSON.stringify(all);await DB.setItem(key, out, raw);if (DB.getItem(key) !== out) throw Error('保存読戻し不一致');raw = out;data = all;messages.push(label(x.assignee) + '：読込・保存確認済み');} catch (e) {if (data[x.receiptId]?.closedBy) {const conflicts = JSON.parse(DB.getItem('ry_owner_conflicts_v1') || '[]');conflicts.push({ receiptId: x.receiptId, name, error: e.message, result: x, at: new Date().toISOString() });await DB.setItem('ry_owner_conflicts_v1', JSON.stringify(conflicts), DB.getItem('ry_owner_conflicts_v1'));}messages.push(name + '：' + e.message);}}$('message').textContent = messages.join('／');render();window.refreshReplenishment?.();window.dispatchEvent(new Event('owner-records-updated'));};window.RYOwner = { get: () => data, save: async (all) => {if (DB.getItem(key) !== raw) throw Error('別画面の更新があります。再読込してください');const out = JSON.stringify(all);await DB.setItem(key, out, raw);if (DB.getItem(key) !== out) throw Error('保存読戻し不一致');raw = out;data = all;render();} };{let changed = false;const all = { ...data };for (const [id, r] of Object.entries(all)) {if (!r.closedBy && !r.noticeCountedIds && RYReplenish.summary(r).notify) {all[id] = { ...r, noticeCountedIds: RYReplenish.processed(r.file, r.events) };changed = true;}}if (changed) await window.RYOwner.save(all);}render();window.dispatchEvent(new Event('ry-owner-ready'));})();
 
+
 ;(() => {
 'use strict';
 const host=document.querySelector('#overview')?.closest('section');
 if(!host||document.querySelector('#reaction'))return;
 const key='ry_owner_reaction_1',logKey=key+'_facts',box=document.createElement('section');
 box.id='reaction';
-box.innerHTML='<style>#reaction article{border-top:1px solid #496174;padding:14px 0;overflow-wrap:anywhere}#reaction b{color:#ffcb77}#reaction input,#reaction textarea{max-width:100%;box-sizing:border-box}#reaction small{display:block;color:#bad2dc;margin:6px 0}#reaction button{margin:5px}</style><h2>新規出品の反応｜個人メルカリ</h2><div id="rxStatus" role="status"></div><details id="rxImport"><summary>統計を更新する</summary>候補シートの「新規出品PDCA」で最新日の行をまとめてコピーし、ここに貼り付けます。A〜J列を使用。<br><input type="file" accept=".tsv,.txt" aria-label="統計ファイル"><br><textarea rows="3" aria-label="統計の貼り付け"></textarea><button>統計を反映</button></details><p>商品ページで販売中・現価格・他担当との重複・商談・セール予約・利益を確認。条件が違えば変更せず保留。記録はこの端末専用です。</p><div id="rxTasks"></div><details id="rxMore"><summary>その他の商品を検索</summary><input placeholder="商品名・商品ID"><div></div></details><button id="rxOut">検証用の実施記録を保存</button></section>';
-host.after(box);
-const jump=document.createElement('a');jump.className='button';jump.href='#reaction';jump.textContent='新規出品の反応 ↓';document.querySelector('a[href*="daily=1"]')?.before(jump);
+box.innerHTML='<style>#reaction article{border-top:1px solid #496174;padding:14px 0;overflow-wrap:anywhere}#reaction b{color:#ffcb77}#reaction input,#reaction textarea{max-width:100%;box-sizing:border-box}#reaction small{display:block;color:#bad2dc;margin:6px 0}#reaction button{margin:5px}</style><div id="rxStatus" role="status"></div><details id="rxImport"><summary>統計を更新する</summary>候補シートの「新規出品PDCA」で最新日の行をまとめてコピーし、ここに貼り付けます。A〜J列を使用。<br><input type="file" accept=".tsv,.txt" aria-label="統計ファイル"><br><textarea rows="3" aria-label="統計の貼り付け"></textarea><button>統計を反映</button></details><div id="rxTasks"></div><details id="rxMore"><summary>その他の商品を検索</summary><input placeholder="商品名・商品ID"><div></div></details><button id="rxOut">検証用の実施記録を保存</button></section>';
+const admin=document.createElement('details');admin.innerHTML='<summary>新規出品の統計取込・検索・記録保存</summary>';admin.append(box);host.before(admin);
+const jump=document.createElement('a');jump.className='button';jump.href='single-work.html?normal=1&worker=OWNER&reaction=1';jump.textContent='新規出品の作業を開く';document.querySelector('a[href*="daily=1"]')?.before(jump);
 const q=s=>box.querySelector(s),status=q('#rxStatus'),today=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
 let rows=[],raw='',logs={},original='';
 function read(){
@@ -35,27 +36,19 @@ function read(){
 }
 function add(el,tag,t){const n=document.createElement(tag);n.textContent=t;el.append(n);return n}
 function card(el,r){
- const [stamp,id,title,start,p,v,l,code,plan,why]=r,art=add(el,'article',''),age=Math.max(0,Math.floor((Date.parse(stamp.replace(' ','T')+':00:00+09:00')-Date.parse(start))/3600000));
+ const [stamp,id,title,start,p,v,l,code,plan,why]=r,art=add(el,'article','');
+ if(id){
+ const clock=add(art,'p','');
+ const updateAge=()=>{const mins=Math.floor((Date.now()-Date.parse(start))/60000);
+ clock.textContent='出品 '+new Date(start).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（日本時間） ｜ '+(mins<0?'日時要確認':(mins>=1440?Math.floor(mins/1440)+'日 ':'')+Math.floor(mins/60)%24+'時間'+mins%60+'分経過')};
+ updateAge();const timer=setInterval(()=>{if(!clock.isConnected)clearInterval(timer);else updateAge()},60000)
+ }
  const a=add(art,id?'a':'span',(code?code+' ｜ ':'')+title+(id?' ↗':''));
  if(id){a.href='https://jp.mercari.com/item/'+id;a.target='_blank';a.rel='noopener noreferrer'}
- add(art,'small',(id?'出品から'+(age<1?'1時間未満':age<24?age+'時間':Math.floor(age/24)+'日 '+age%24+'時間')+' ｜ '+Number(p).toLocaleString()+'円 ｜ ':'')+'閲覧 '+v+' ｜ いいね '+l+(+v?'（'+(100*l/v).toFixed(1)+'%）':''));
- if(!plan){if(why)add(art,'span',why);return}
- const k=stamp.slice(0,10)+'/'+id,price=plan==='100円'?p-100:plan==='維持'?+p:Math.floor(p*(100-parseInt(plan))/100);
- if(logs[k]){add(art,'b','記録済み ｜ '+logs[k].result);return}
- if(stamp.slice(0,10)!==today()||Object.values(logs).some(f=>f.id===id&&f.changed)){add(art,'b','再確認待ち ｜ 古い統計または変更履歴あり');return}
- add(art,'b',plan==='維持'?'価格維持':plan+'引き案 → '+price.toLocaleString()+'円');add(art,'div',why);
- function btn(t,fn){const b=add(art,'button',t);b.onclick=()=>{try{if((localStorage.getItem(key)||'[]')!==raw||(localStorage.getItem(logKey)||'{}')!==original||today()!==stamp.slice(0,10))throw Error('更新があります。再読み込みしてください');fn(b)}catch(e){alert(e.message)}}}
- if(plan!=='維持')btn('金額コピー',b=>navigator.clipboard.writeText(String(price)).then(()=>b.textContent='コピー済み・未記録').catch(()=>alert('コピーできませんでした')));
- function record(result,changed){
- if(!confirm(code+' '+result+' を記録しますか？'))return;
- const out=JSON.stringify({...logs,[k]:{id,code,stamp,p,v,l,plan,result,changed,at:new Date().toISOString()}});
- localStorage.setItem(logKey,out);if(localStorage.getItem(logKey)!==out)throw Error('記録を確認できません');render()
- }
- btn(plan==='維持'?'維持を記録':'価格変更済みを記録',()=>record(plan==='維持'?'維持':price+'円に変更',plan!=='維持'));
- btn('保留',()=>record('保留',false))
+ add(art,'p',stamp+'時台の統計 ｜ '+(id?Number(p).toLocaleString()+'円 ｜ ':'')+'閲覧 '+v+' ｜ いいね '+l+(+v?'（'+(100*l/v).toFixed(1)+'%）':''));
 }
 function more(){const el=q('#rxMore div');el.replaceChildren();if(!q('#rxMore').open)return;const s=q('#rxMore input').value.trim().toLowerCase();const hits=rows.filter(r=>!r[8]&&(r[1]+r[2]).toLowerCase().includes(s));let i=0;function next(){hits.slice(i,i+25).forEach(r=>card(el,r));i+=25;if(i<hits.length){const b=add(el,'button','さらに表示');b.onclick=()=>{b.remove();next()}}}next()}
-function render(){read();const el=q('#rxTasks');el.replaceChildren();const chosen=rows.filter(r=>r[8]);status.textContent=rows.length?rows[0][0]+'時台の統計 ｜ '+rows.length+'件中 オーナー確認 '+chosen.length+'件':'統計未取込';q('#rxImport').open=!rows.length;chosen.sort((a,b)=>Number(a[8]==='維持')-Number(b[8]==='維持')).forEach(r=>card(el,r));more()}
+function render(){read();const el=q('#rxTasks');el.replaceChildren();const chosen=rows.filter(r=>r[8]);status.textContent=rows.length?rows[0][0]+'時台の統計 ｜ '+rows.length+'件中 オーナー確認 '+chosen.length+'件':'統計未取込';q('#rxImport').open=!rows.length;more()}
 q('#rxMore').ontoggle=more;q('#rxMore input').oninput=more;
 q('#rxImport input').onchange=async e=>{const f=e.target.files[0];if(f){q('textarea').value=await f.text();q('#rxImport button').click();e.target.value=''}};
 q('#rxImport button').onclick=()=>{try{
