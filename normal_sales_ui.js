@@ -589,6 +589,97 @@
     method.onchange=via.onchange=refresh;current.oninput=refresh;refresh();
   }
 
+function readChannels(text){
+ const lines=text.replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
+ if(lines.shift()!=='管理番号,Shops商品ID,販路,出品ID,状態,通常価格,現在価格,開始,終了,入札数,確認日時')throw Error('販路照合CSVの列が違います');
+ const out=[],seen=new Set;
+ for(const line of lines){
+ const [code,key,name,id,state,base,price,start,end,bids,at,...extra]=line.split(',').map(x=>x.trim().replace(/^"(.*)"$/,'$1'));
+ const time=x=>/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(x)?Date.parse(x.replace(' ','T')+':00+09:00'):NaN;
+ const unique=key+'/'+name,from=time(start),to=time(end),stamp=time(at);
+ if(extra.length||!code||!key||!['個人メルカリ','ラクマ','Yahoo!フリマ','ヤフオク'].includes(name)||seen.has(unique)||!Number.isFinite(stamp)||stamp>Date.now()||!['未出品','販売中','セール中','予約','停止','売却済み','商談中'].includes(state))throw Error('照合CSVの日時・重複・状態を確認してください');
+ if(['販売中','セール中','予約'].includes(state)&&(!id||![base,price].every(n=>/^\d+$/.test(n)&&+n>=300)||(['セール中','予約'].includes(state)&&!(to>from))||name==='ヤフオク'&&(!/^\d+$/.test(bids)||!(to>stamp))))throw Error(code+' の価格・期間・入札数を確認してください');
+ seen.add(unique);out.push({code,key,name,id,state,base,price,from,to,bids,stamp})
+ }
+ if(!out.length)throw Error('照合情報がありません');return out
+}
+function schedule(text){
+ return ShopsCsvReview.parse(text,'update').rows.map(r=>{
+ const date=k=>{const m=r[k]?.match(/^(\d{4})\/(\d\d)\/(\d\d) (\d\d):(\d\d)$/);if(!m)return NaN;return Date.parse(m[1]+'-'+m[2]+'-'+m[3]+'T'+m[4]+':'+m[5]+':00+09:00')};
+ const x={id:r['商品ID'],code:r['SKU1_商品管理コード'],price:+r['値引き後の表示価格'],base:+r['値引き前の価格'],from:date('値引き開始日時'),to:date('値引き終了日時')};
+ if(!x.id||!(x.price>=300&&x.price<x.base&&x.to>x.from))throw Error('予約の価格・期間を確認してください');return x
+ })
+}
+function crossView(s,j,worker,cache,now){
+ const money=n=>Number.isInteger(+n)&&+n>=300?Number(n).toLocaleString('ja-JP')+'円':'未確認';
+ const date=t=>new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+ const lines=[],warnings=[],catalog=s.csv?.catalog?.filter(x=>x.code===j.code)||[],c=catalog.length===1?catalog[0]:null;
+ const key=j.productId||c?.shopItemId;
+ if(!c||!key||key!==c.shopItemId)warnings.push('Shops商品照合待ち');
+ else{
+ lines.push('Shops　通常 '+money(c.price)+' ／ CSV表示 '+money(c.displayPrice));
+ const dates=j.staffPick?.shopsSale;if(Array.isArray(dates))lines.push('配布時のShops予約 '+dates.join('〜'));
+ const match=cache?.rows?.filter(x=>x.id===key&&x.to>now)||[];
+ for(const x of match){
+ if(x.code&&x.code!==j.code||x.base!==c.price){warnings.push('予約と商品情報が不一致');continue}
+ const when=x.from<=now?'開催時間内':'予約';
+ lines.push('Shops '+when+' '+money(x.price)+' '+date(x.from)+'〜'+date(x.to));
+ if(j.rx&&x.from< Date.parse(j.rx[0].slice(0,10)+'T00:00:00+09:00')+3*86400000&&x.to>now&&['5%','10%'].includes(j.rx[8]))warnings.push('Shopsとセール期間が重複')
+ }
+ lines.push(cache?.rows?'予約CSV '+date(cache.at)+(match.length?'':' 時点の該当予定なし'):'Shops予約 未確認')
+ }
+ for(const [platform,name] of Object.entries({mercari:'個人メルカリ',rakuma:'ラクマ',yahoo_flea:'Yahoo!フリマ',auction:'ヤフオク'})){
+ const group=s.items.filter(x=>x.productId===key&&x.code===j.code&&x.platform===platform&&!x.identityRetired);
+ const a=group.length===1?group[0]:null;
+ let msg='未確認';
+ if(j.rx&&platform==='mercari')msg='統計取得時 '+money(j.rx[4]);
+ else if(a){
+ if(a.stage==='active'){msg='通常 '+money(a.normalPrice)+' → セール '+money(a.salePrice)+(Number.isFinite(+a.endAt)&&a.endAt?' 期限 '+date(+a.endAt):'');if(a.id!==j.id)warnings.push(name+'のセール記録あり')}
+ else if(a.stage==='sold')msg='売却記録あり';
+ else if(a.stage==='hold')msg='保留';
+ else if(a.stage==='unlisted')msg='未出品記録';
+ else if(a.marketReference)msg='通常 '+money(a.marketReference.normal)+' ／ 確認時 '+money(a.marketReference.current)+' '+date(a.marketReference.at);
+ else if(a.lastCompleted?.price)msg='前回記録 '+money(a.lastCompleted.price);
+ }
+ const q=cache?.channels?.find(x=>x.key===key&&x.name===name);
+ if(q){
+ const registered=j.rx&&platform==='mercari'?j.rx[1]:a?.url?.split(/[?#]/)[0].split('/').filter(Boolean).at(-1);
+ const mismatch=q.code!==j.code||registered&&registered!==q.id||!c||c.shopItemId!==key;
+ const stale=Math.floor((now+32400000)/86400000)!==Math.floor((q.stamp+32400000)/86400000);
+ if(mismatch||stale||q.to&&q.to<=now||q.state==='予約'&&q.from<=now||q.state==='セール中'&&q.from>now){warnings.push(name+'再照合');msg+=' ／ '+(mismatch?'商品不一致':'期限切れ')}
+ else{
+ msg=q.state+' '+date(q.stamp)+'確認'+(q.price?' 通常 '+money(q.base)+' ／ 現在 '+money(q.price):'')+(q.from?' 開始 '+date(q.from):'')+(q.to?' 終了 '+date(q.to):'')+(q.bids?' 入札 '+q.bids+'件':'');
+ if(['停止','商談中','売却済み','セール中'].includes(q.state)||q.state==='予約'&&q.from<now+259200000||+q.bids>0||j.rx&&platform==='mercari'&&+q.price!==+j.rx[4])warnings.push(name+'の状態を確認')
+ }}
+ lines.push(name+'　'+msg)
+ }
+ return {lines,warnings,stop:!!j.rx&&warnings.length>0}
+}
+function showCross(s,j,box){
+ const key='ry132_schedule_'+worker;const before=localStorage.getItem(key);
+ let cache;try{cache=JSON.parse(before)}catch{}
+ const view=crossView(s,j,worker,cache,Date.now());
+ const panel=el('details','',box);
+ el('summary','販路別の価格・セール ｜ '+(view.warnings.join('・')||'確認できた記録を見る'),panel);
+ if(view.warnings.length)panel.open=true;
+ for(const line of view.lines)el('div',line,panel);
+ el('small','記録時点の情報です。未確認は未出品を意味しません。ヤフオクの入札・終了はオーナー確認。',panel);
+ if(worker==='OWNER'){
+ const field=input('Shops予約（変更・終了用）または販路照合CSVを取り込む','file',panel);field.accept='.csv';
+ field.onchange=async()=>{try{if(!field.files[0])return;const f=field.files[0],b=await f.arrayBuffer();if(before!==localStorage.getItem(key))throw Error('別画面で更新済みです。再読み込みしてください');let t=new TextDecoder().decode(b);if(!t.includes('処理フラグ')&&!t.includes('Shops商品ID'))t=new TextDecoder('shift_jis').decode(b);
+ if(t.includes('Shops商品ID,販路,')){
+ const channels=readChannels(t);
+ if(channels.some(q=>cache?.channels?.some(old=>old.key===q.key&&old.name===q.name&&old.stamp>q.stamp)))throw Error('古い照合情報です');
+ const rest=(cache?.channels||[]).filter(x=>!channels.some(q=>q.key===x.key&&q.name===x.name));
+ localStorage.setItem(key,JSON.stringify({...cache,channels:[...rest,...channels]}));await render();return
+ }
+ const next={...cache,at:f.lastModified,rows:schedule(t)};
+ if(!next.rows.length||next.at<cache?.at)throw Error('空または古い予約CSVです');
+ localStorage.setItem(key,JSON.stringify(next));await render()
+ }catch(e){alert(e.message)}}
+ }
+ return view.stop
+}
 function reactionQueue(){
  const key='ry_owner_reaction_1',logKey=key+'_facts',today=()=>fmt(Date.now());
 let rows=[],raw='',logs={},original='';
@@ -606,13 +697,13 @@ function card(el,r){
  updateAge();const timer=setInterval(()=>{if(!clock.isConnected)clearInterval(timer);else updateAge()},60000)
  }
  const a=add(art,id?'a':'span',(code?code+' ｜ ':'')+title+(id?' ↗':''));
- if(id){a.className='product-direct';a.href='https://jp.mercari.com/item/'+id;a.target='_blank';a.rel='noopener noreferrer'}
+ if(id){a.className='product-direct';a.dataset.likeStamp=stamp;a.dataset.likeCount=String(l);a.href='https://jp.mercari.com/item/'+id;a.target='_blank';a.rel='noopener noreferrer'}
  add(art,'p',stamp+'時台の統計 ｜ 取得時 '+(id?Number(p).toLocaleString()+'円 ｜ ':'')+'閲覧 '+v+' ｜ いいね '+l+(+v?'（'+(100*l/v).toFixed(1)+'%）':''));
 
  if(blocked){add(art,'p',blocked);if(pending(history(id).at(-1)))add(art,'p','既存の作業を照合してください。新しい変更は保留。');return}
  work(art,r)
 }
-let blocked='';
+let blocked='',overlap=false;const source=localStorage.getItem('ry132_schedule_OWNER');
 const day=86400000,fmt=n=>new Date(n+32400000).toISOString().slice(0,10);
 function history(id){return Object.values(logs).filter(f=>f.id===id).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))}
 function pending(f){return f&&['start','selling','restore','delete','price','review','sold','hold'].includes(f.stage)}
@@ -631,7 +722,7 @@ function work(art,r){
  const yen=n=>Number(n).toLocaleString('ja-JP');
  const [stamp,id,title,start,p,v,l,code,plan,why]=r,all=history(id),last=all.at(-1),now=Date.now();
  const label=t=>add(art,'h3',t),note=t=>add(art,'div',t);
- function valid(){if(!csvReady())throw Error("本日のCSVを更新してください");
+ function valid(){if(source!==localStorage.getItem("ry132_schedule_OWNER"))throw Error("販路情報の更新あり。再読み込みしてください");if(!csvReady())throw Error("本日のCSVを更新してください");
  if((localStorage.getItem(key)||'[]')!==raw||(localStorage.getItem(logKey)||'{}')!==original||window.ryNormalUpdateRequired)throw Error('更新があります。再読み込みしてください');
  }
  function btn(t,fn){const b=add(art,'button',t);b.type='button';b.style.margin='5px';b.onclick=()=>{try{valid();fn(b)}catch(e){alert(e.message)}}}
@@ -681,7 +772,7 @@ function work(art,r){
  note(why);
  if(plan!=='維持')note('① 商品と価格・商談・担当・利益を照合　② 開始後に金額をコピー　③ 反映後に記録。'+(plan==='100円'?'コメントは不要です。':'記録後に開始コメントが出ます。'));
  if(plan==='維持')act('維持を記録',data,'keep');
- else if(target>=300&&target<+p)act('現価格・商談なし・担当・利益を確認して開始',data,plan==='100円'?'price':'start',false,end-2*day);
+ else if(overlap)note('他販路の予約・商品情報の確認待ち。新しい値下げは保留してください。');else if(target>=300&&target<+p)act('現価格・商談なし・担当・利益を確認して開始',data,plan==='100円'?'price':'start',false,end-2*day);
  act('保留',data,'hold');act('売却済みを記録',data,'sold')
 }
 function tasks(){
@@ -694,7 +785,7 @@ function tasks(){
 }
 
 read();
-return {list:tasks(),nextLabel,show(el,r,reason){blocked=reason;card(el,r)}}
+return {list:tasks(),nextLabel,show(el,r,reason,stop){blocked=reason;overlap=stop;card(el,r)}}
 }
 
 
@@ -746,7 +837,7 @@ return {list:tasks(),nextLabel,show(el,r,reason){blocked=reason;card(el,r)}}
  allRows.push({id:'rx/'+r[1],platform:'mercari',code:r[7],title:r[2],task:'reaction',rxLabel:rx.nextLabel(r),rx:r,blocked:reason})
  }
  }
- if (issueIds.size) {el('p', '商品情報の確認待ち ' + new Set(allRows.filter((j) => issueIds.has(j.id)).map((j) => j.productId)).size + '商品。該当商品だけ操作を止めています。', $('nav')).style.color = '#ff8a8a';button('商品情報の確認待ちを見る', () => {taskFilter = 'identity_check';selected = null;}, $('nav'));}const category = (j) => j.rx?'reaction':j.task === 'staff_expired'?'hold':j.task === 'sold_elsewhere' ? 'sold' : ['owner_pinpoint', 'listing_skipped', 'deleted', 'identity_check', 'identity_retired'].includes(j.task) ? j.task : j.task === 'stock_empty' ? 'stock_empty' : j.task === 'restore' ? j.saleMode === 'request' ? 'cleanup' : 'restore' : ['pinpoint_choice', 'sale_closed', 'announce', 'price', 'sale', 'list', 'inspect', 'wait', 'owner', 'relist_planned', 'hold', 'sold', 'unlisted', 'reincarnating'].includes(j.task) ? j.task : 'other';const groups = [['all', 'すべて'],...(rx?[['reaction','新規出品の反応・セール']]:[]), ...(data.file.assignee==='OWNER'?[['pinpoint_choice','ピンポイント終了後（任意）']]:[]), ['owner_pinpoint','オーナー担当・作業不要'], ['identity_check', '商品情報の確認待ち'], ['identity_retired', '別商品・旧作業終了'], ['restore', 'セール終了・価格を戻す'], ['cleanup', 'セール終了・コメント削除'], ['announce', 'セール終了の告知'], ['price', '通常値下げ'], ['sale', 'セール開始'], ['list', '新規出品'], ['hold', '保留・返信待ち'], ['owner', '次の販売方法・オーナー判断'], ['relist_planned','写真撮り直し・出品待ち'], ['inspect', '販売状態・いいね確認'], ['wait', '期限待ち'], ['sale_closed', 'セール終了済み（次回確認待ち）'], ['sold', '売却記録・他販路の作業不要'], ['stock_empty', '在庫なし（記録済み）'], ['deleted', '削除済み（記録済み）'], ['listing_skipped', '出品スキップ（記録済み）'], ['unlisted', '未出品（記録済み）'], ['reincarnating', '転生出品中（作業終了）']];if (allRows.some((j) => category(j) === 'other')) groups.push(['other', 'その他']);const rank = new Map(groups.map(([key], i) => [key, i]));allRows.sort((a, b) => rank.get(category(a)) - rank.get(category(b)));const filters = el('div', '', $('nav'));filters.className = 'task-filters';const picker = select('作業の種類', groups.map(([key, label]) => [key, label + '（' + (key === 'all' ? allRows.filter((j) => showInAll(j)).length : allRows.filter((j) => category(j) === key).length) + '件）']), filters);picker.value = taskFilter;picker.onchange = async () => {if (JSON.stringify(fields()) !== formBaseline && !confirm('入力途中の内容があります。表示を切り替えますか？')) {picker.value = taskFilter;return;}taskFilter = picker.value;selected = null;editing = null;reviewing = null;$('list').scrollTop = 0;await render();};const rows = allRows.filter((j) => taskFilter === 'all' ? showInAll(j) : category(j) === taskFilter);if (!rows.length) {el('p', 'この種類の作業はありません。記録済みの在庫なしは「在庫なし（記録済み）」で確認できます。', box);return;}for (const j of rows) {const row = button('', () => {selected = j.id;reviewing = null;}, $('list'));const codeLine = el('span', j.code, row);codeLine.style.cssText = 'display:block;font-weight:600;line-height:1.5';const taskLine = el('span', P[j.platform] + ' ／ ' + { reaction:j.blocked?'新規出品・照合待ち':j.rxLabel,pinpoint_choice:'次の販売方法（任意）',owner_pinpoint:'オーナー担当・作業不要', sale_closed: 'セール終了済み', listing_skipped: '出品スキップ（記録済み）', identity_check: '商品情報の確認待ち', identity_retired: '別商品・旧作業終了', reincarnating: '転生出品中（作業終了）', stock_empty: '在庫なし（記録済み）', restore: j.platform === 'yahoo_flea' ? '販売状態確認・価格維持' : j.saleMode === 'request' ? '終了・コメント削除' : '終了・価格復帰', announce: j.pinpointKey && !j.rescheduledSale ? '終了前日告知' : N.endDayNotice(j) ? '本日終了の告知' : '終了前日告知', inspect: j.staffPick?'ピンポイント・販売確認':j.platform === 'yahoo_flea' ? '販売状態・価格確認' : '状態・いいね確認', price: j.priceAlignKind==='rakuma-return'?'下がりすぎた価格を戻す':j.priceAlignKind==='yahoo-match'?(j.priceAlignBasis?.mercariCurrent===null?'Shopsの販売価格へ合わせる':'安い方の販売価格へ合わせる'):j.priceAlignKind==='yahoo-trim'?'2回目・端数調整':'次回値下げ', staff_expired:'開始期間終了・中断確認', sale: j.staffPick?'ピンポイント開始':'セール開始', list: P[j.platform] + '新規出品', wait: '期限待ち', relist_planned:'写真撮り直し・出品待ち', owner: N.postSaleReview(j) ? '次の販売方法を選ぶ' : 'オーナー判断', sold: '売却記録済み・スタッフ作業終了', sold_elsewhere: '他販路で売却済み・作業不要', hold: j.replyWaiting ? 'オーナー返信待ち' : '保留', deleted: '削除済み（記録済み）', unlisted: '未出品（記録済み）' }[j.task], row);taskLine.style.cssText = 'display:block;font-size:14px;line-height:1.5;margin-top:4px;overflow-wrap:anywhere';}const j = rows.find((j) => j.id === selected) || rows.find((j) => ['restore', 'announce', 'price', 'sale', 'list', 'inspect'].includes(j.task)) || rows[0];if (!j) return;selected = j.id;Array.from($('list').children).forEach((b, i) => {b.setAttribute('aria-current', rows[i].id === j.id ? 'true' : 'false');b.classList.toggle('reply-waiting', !!rows[i].replyPriority);b.classList.toggle('manual-added', !!rows[i].ownerPriority || manualIds.has(rows[i].id) && !s.firstProcessed.includes(rows[i].id));});el('h2', j.code + '／' + P[j.platform], box);if(j.rx){delete box.dataset.saleContext;rx.show(box,j.rx,j.blocked);document.dispatchEvent(new Event('ry132-sale-context-ready'));return}if(progressPanel(s,j,box))return;
+ if (issueIds.size) {el('p', '商品情報の確認待ち ' + new Set(allRows.filter((j) => issueIds.has(j.id)).map((j) => j.productId)).size + '商品。該当商品だけ操作を止めています。', $('nav')).style.color = '#ff8a8a';button('商品情報の確認待ちを見る', () => {taskFilter = 'identity_check';selected = null;}, $('nav'));}const category = (j) => j.rx?'reaction':j.task === 'staff_expired'?'hold':j.task === 'sold_elsewhere' ? 'sold' : ['owner_pinpoint', 'listing_skipped', 'deleted', 'identity_check', 'identity_retired'].includes(j.task) ? j.task : j.task === 'stock_empty' ? 'stock_empty' : j.task === 'restore' ? j.saleMode === 'request' ? 'cleanup' : 'restore' : ['pinpoint_choice', 'sale_closed', 'announce', 'price', 'sale', 'list', 'inspect', 'wait', 'owner', 'relist_planned', 'hold', 'sold', 'unlisted', 'reincarnating'].includes(j.task) ? j.task : 'other';const groups = [['all', 'すべて'],...(rx?[['reaction','新規出品の反応・セール']]:[]), ...(data.file.assignee==='OWNER'?[['pinpoint_choice','ピンポイント終了後（任意）']]:[]), ['owner_pinpoint','オーナー担当・作業不要'], ['identity_check', '商品情報の確認待ち'], ['identity_retired', '別商品・旧作業終了'], ['restore', 'セール終了・価格を戻す'], ['cleanup', 'セール終了・コメント削除'], ['announce', 'セール終了の告知'], ['price', '通常値下げ'], ['sale', 'セール開始'], ['list', '新規出品'], ['hold', '保留・返信待ち'], ['owner', '次の販売方法・オーナー判断'], ['relist_planned','写真撮り直し・出品待ち'], ['inspect', '販売状態・いいね確認'], ['wait', '期限待ち'], ['sale_closed', 'セール終了済み（次回確認待ち）'], ['sold', '売却記録・他販路の作業不要'], ['stock_empty', '在庫なし（記録済み）'], ['deleted', '削除済み（記録済み）'], ['listing_skipped', '出品スキップ（記録済み）'], ['unlisted', '未出品（記録済み）'], ['reincarnating', '転生出品中（作業終了）']];if (allRows.some((j) => category(j) === 'other')) groups.push(['other', 'その他']);const rank = new Map(groups.map(([key], i) => [key, i]));allRows.sort((a, b) => rank.get(category(a)) - rank.get(category(b)));const filters = el('div', '', $('nav'));filters.className = 'task-filters';const picker = select('作業の種類', groups.map(([key, label]) => [key, label + '（' + (key === 'all' ? allRows.filter((j) => showInAll(j)).length : allRows.filter((j) => category(j) === key).length) + '件）']), filters);picker.value = taskFilter;picker.onchange = async () => {if (JSON.stringify(fields()) !== formBaseline && !confirm('入力途中の内容があります。表示を切り替えますか？')) {picker.value = taskFilter;return;}taskFilter = picker.value;selected = null;editing = null;reviewing = null;$('list').scrollTop = 0;await render();};const rows = allRows.filter((j) => taskFilter === 'all' ? showInAll(j) : category(j) === taskFilter);if (!rows.length) {el('p', 'この種類の作業はありません。記録済みの在庫なしは「在庫なし（記録済み）」で確認できます。', box);return;}for (const j of rows) {const row = button('', () => {selected = j.id;reviewing = null;}, $('list'));const codeLine = el('span', j.code, row);codeLine.style.cssText = 'display:block;font-weight:600;line-height:1.5';const taskLine = el('span', P[j.platform] + ' ／ ' + { reaction:j.blocked?'新規出品・照合待ち':j.rxLabel,pinpoint_choice:'次の販売方法（任意）',owner_pinpoint:'オーナー担当・作業不要', sale_closed: 'セール終了済み', listing_skipped: '出品スキップ（記録済み）', identity_check: '商品情報の確認待ち', identity_retired: '別商品・旧作業終了', reincarnating: '転生出品中（作業終了）', stock_empty: '在庫なし（記録済み）', restore: j.platform === 'yahoo_flea' ? '販売状態確認・価格維持' : j.saleMode === 'request' ? '終了・コメント削除' : '終了・価格復帰', announce: j.pinpointKey && !j.rescheduledSale ? '終了前日告知' : N.endDayNotice(j) ? '本日終了の告知' : '終了前日告知', inspect: j.staffPick?'ピンポイント・販売確認':j.platform === 'yahoo_flea' ? '販売状態・価格確認' : '状態・いいね確認', price: j.priceAlignKind==='rakuma-return'?'下がりすぎた価格を戻す':j.priceAlignKind==='yahoo-match'?(j.priceAlignBasis?.mercariCurrent===null?'Shopsの販売価格へ合わせる':'安い方の販売価格へ合わせる'):j.priceAlignKind==='yahoo-trim'?'2回目・端数調整':'次回値下げ', staff_expired:'開始期間終了・中断確認', sale: j.staffPick?'ピンポイント開始':'セール開始', list: P[j.platform] + '新規出品', wait: '期限待ち', relist_planned:'写真撮り直し・出品待ち', owner: N.postSaleReview(j) ? '次の販売方法を選ぶ' : 'オーナー判断', sold: '売却記録済み・スタッフ作業終了', sold_elsewhere: '他販路で売却済み・作業不要', hold: j.replyWaiting ? 'オーナー返信待ち' : '保留', deleted: '削除済み（記録済み）', unlisted: '未出品（記録済み）' }[j.task], row);taskLine.style.cssText = 'display:block;font-size:14px;line-height:1.5;margin-top:4px;overflow-wrap:anywhere';}const j = rows.find((j) => j.id === selected) || rows.find((j) => ['restore', 'announce', 'price', 'sale', 'list', 'inspect'].includes(j.task)) || rows[0];if (!j) return;selected = j.id;Array.from($('list').children).forEach((b, i) => {b.setAttribute('aria-current', rows[i].id === j.id ? 'true' : 'false');b.classList.toggle('reply-waiting', !!rows[i].replyPriority);b.classList.toggle('manual-added', !!rows[i].ownerPriority || manualIds.has(rows[i].id) && !s.firstProcessed.includes(rows[i].id));});el('h2', j.code + '／' + P[j.platform], box);const conflict=showCross(s,j,box);if(j.rx){delete box.dataset.saleContext;rx.show(box,j.rx,j.blocked,conflict);document.dispatchEvent(new Event('ry132-sale-context-ready'));return}if(progressPanel(s,j,box))return;
     if(j.staffDeferred){el('p',N.date(Date.parse(j.dueAt))>N.pickThrough(s,j)?'今回は作業不要です。':'セールの待機中です。'+displayDate(j.dueAt)+' 以降に作業一覧に戻ります。価格変更・投稿は不要です。',box);return;}
     if(j.task==='staff_expired'){el('p','開始期間を過ぎました。新しい値下げや投稿は不要です。',box);return;}
     if(j.staffPick&&['inspect','sale'].includes(j.task))el('strong','ピンポイント対象 '+(j.staffPick.index+1)+(j.staffPick.through?'　開始期限 '+j.staffPick.through:'')+'　販売中・商談なし・セールコメントなしを確認。違う場合は保留してください。',box);
