@@ -344,7 +344,12 @@ function startWork(s,j,at,file,events){
 }
 function checkWork(s,j,w,at){
  ok(w&&j&&w.planId&&Number.isFinite(Date.parse(w.startedAt))&&Date.parse(w.startedAt)<=at,'作業を特定できません。オーナーに確認してください。');
- const started=Date.parse(w.startedAt),task=workTask(j,started);
+ const started=Date.parse(w.startedAt);
+ // A pre-update copy may already have been posted. Validate the saved facts only;
+ // never offer another copy or count an unconfirmed post.
+ const priorNotice=w.task==='announce'&&j.stage==='active'&&j.pinpointKey&&!j.announced&&!j.rescheduledSale&&
+   started<Date.parse(j.endAt)&&date(started)>=pinpointNoticeDate(j);
+ const task=priorNotice?'announce':workTask(j,started);
  ok(['price','sale','list','restore','announce'].includes(task)&&
    (j.stage==='active'||date(Date.parse(j.planAt))===date(started)&&Date.parse(j.planAt)<=started),
    '作業日時が一致しません。再実施せず保留してください。');
@@ -688,6 +693,10 @@ function reduce(state,e,file){const s=reduceEvent(state,e,file);updateMarketRefe
 function statusRecord(s,itemId){return [...(s.statusRecords||[])].reverse().find(r=>!r.cancelled&&r.after.some(k=>k.id===itemId)&&r.after.every(k=>JSON.stringify(s.items.find(x=>x.id===k.id))===JSON.stringify(k)))||null;}
 let replayDepth=0,replayCache=new WeakMap();function replay(file,events,writing=false){const outer=replayDepth++===0;if(outer)replayCache=new WeakMap();try{const hit=events&&typeof events==='object'?replayCache.get(file)?.get(events):null;if(hit)return hit;instruction(file);ok(Array.isArray(events)&&events.length<=30000,'操作履歴が不正です');let s=initial(file),last=Date.parse(file.issuedAt);for(let i=0;i<events.length;i++){const e=events[i];ok(e.id===file.receiptId+':'+(i+1)&&Date.parse(e.at)>=last,'操作履歴の順番が不正です');last=Date.parse(e.at);
  if(writing&&i===events.length-1&&e.op==='execute')validateNewExecution(s,e,last,file,events);
+ if(writing&&i===events.length-1&&e.op==='announce'&&!e.doneFrom){
+  const item=s.items.find(k=>k.id===e.itemId);
+  ok(!item?.pinpointKey||item.rescheduledSale,'再告知は不要です。画面を再読み込みしてください。');
+ }
  s=reduce(s,e,file);const item=s.items.find(j=>j.id===e.itemId);if(item&&['execute','sold','adopt','restore','announce'].includes(e.op)){delete item.replyPriority;if(['sold','restore'].includes(e.op))delete item.ownerPriority;}if(e.rakumaWait===1)ok(item?.platform==='rakuma'&&item.rakumaSkip&&item.priceAlignMaintain===e.at,'価格維持の記録と判定が一致しません');
 if(item&&((item.rakumaSkip&&item.priceAlignMaintain===e.at&&['inspect','old_sale_next'].includes(e.op))||['execute','sold','hold','adopt','pinpoint_start','capacity_skip','capacity_pause','capacity_delete','listing_price_skip','listing_skip'].includes(e.op)||(e.op==='inspect'&&['owner','hold','unlisted'].includes(item.stage)))){if(!s.firstProcessed.includes(item.id))s.firstProcessed.push(item.id);}}let entries=replayCache.get(file);if(!entries){entries=new WeakMap();replayCache.set(file,entries);}entries.set(events,s);return s;}finally{replayDepth--;}}function append(file,events,event,now){const next=clone(events);next.push({...clone(event),id:file.receiptId+':'+(next.length+1),at:stamp(now)});const state=replay(file,next,true);
  // The pre-cutover reader strictly checks event keys. Only a new, actual skip
@@ -715,7 +724,8 @@ function activeTask(j,now,policy){
  if(now>=end)return 'restore';
  if(j.announced)return 'wait';
  if(j.rescheduledSale)return 'announce';
- if(j.pinpointKey)return date(now)>=pinpointNoticeDate(j)?'announce':'wait';
+ // Pinpoint sales, including open ones, wait until expiry. An explicit date change above still needs a replacement.
+ if(j.pinpointKey)return 'wait';
  if(startOnly(j,now))return 'wait';
  if(endDayNotice(j))return date(now)===date(end-1)?'announce':'wait';
  if(j.platform==='yahoo_flea')return 'wait';
@@ -767,5 +777,5 @@ function captureEvent(j,v,now){
  const listed=v.listedAt==null?null:Date.parse(v.listedAt);ok(listed===null||(Number.isFinite(listed)&&listed<=captured),'出品日時が不正です');
  return {op:'capture',itemId:j.id,capture:{format:'ry132-capture-v1',platform:j.platform,code:v.code,expectedCode:j.code,photoConfirmed:v.photoConfirmed===true,url:u.origin+u.pathname.replace(/\/$/,''),listingId:m[1],price:v.price,likes:v.likes,state:v.state,capturedAt:stamp(captured),listedAt:listed===null?null:stamp(listed)}};
 }
-const api={pinpointChoice,pinpointLimit,soldChannels,currentPlan,revisePlan,sharedMercari,startWork,checkWork,planInput,checkRakumaPlan,release:"20261217-pinpoint-choice",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
+const api={pinpointChoice,pinpointLimit,soldChannels,currentPlan,revisePlan,sharedMercari,startWork,checkWork,planInput,checkRakumaPlan,release:"20261217-pinpoint-choice",workEvent,quietWait,manualMercariItem,validateOwnerNext,ownerChoiceAvailable,ownerChoiceProposal,ownerNextTask,crossPriceBasis,crossPriceDecision,validateAlignment,saleClosed,postSaleReview,soldSource,identityPageURL:I.pageURL,identityIssue:I.issue,identityIssues:I.issues,identityPageEvidence:I.evidence,identityEvidenceText:I.evidenceText,identityDecision:I.decision,identityValidateDecision:I.validateDecision,identityCorrection,stockChecks,YAHOO_PRIORITY_PRICE,YAHOO_SKIP_PRICE,yahooCapacityPrice,yahooCapacityCandidates,saleThreshold,activeTask,pinpointNoticeDate,endDayNotice,captureEvent,listingMetadata,listingLinks,statusRecord,monthlySummary,dailySummary,instruction,filename,filenameMatches,initial,replay,append,csvEvent,result,receive,due,progress,persist,date,urlOK};if(typeof module!=='undefined')module.exports=api;else root.NormalSales=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

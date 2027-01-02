@@ -63,22 +63,22 @@
     const optional=follow.filter(({j})=>NormalSales.pinpointChoice(j,Date.now()));
     if (follow.length) {
       const schedule = follow.filter(({j})=>j.stage==='active').map(({r,j}) => {
-        const notice = NormalSales.pinpointNoticeDate(j),end = D.day(Date.parse(j.endAt)),expired = Date.now() >= Date.parse(j.endAt);
-        const due = expired || !j.announced && (j.rescheduledSale || today >= notice);
-        const task = expired ? '終了・価格復帰' : j.announced ? '終了処理' : j.rescheduledSale ? '変更後のコメント' : today > notice ? '前日告知の確認' : '終了前日コメント';
-        return {r,j,due,task,date:expired||j.announced?end:j.rescheduledSale?today:notice,end,expired};
+        const end=D.day(Date.parse(j.endAt)),action=NormalSales.activeTask(j,Date.now());
+        const replace=action==='announce',due=action==='restore'||replace;
+        const task=replace?'期限変更・コメント差し替え':'元値戻し・コメント削除';
+        return {r,j,due,task,date:replace?today:end,end,replace};
       }).sort((a,b)=>a.date.localeCompare(b.date)||a.r.c.code.localeCompare(b.r.c.code));
       const short = date => date.slice(0,4) === today.slice(0,4) ? Number(date.slice(5,7)) + '/' + Number(date.slice(8)) : date;
 
       for (const due of [true,false]) {
         const group = schedule.filter(x=>x.due===due);if(!group.length)continue;
         const area = el(due?'div':'details','',section);area.className='daily-schedule'+(due?' is-due':'');
-        el(due?'h3':'summary',(due?'実施中のセール｜告知・終了処理':'実施中のセール｜今後の告知・終了処理')+'（'+group.length+'件）',area);
+        el(due?'h3':'summary',(due?'実施中のセール｜対応が必要':'実施中のセール｜終了待ち・再告知不要')+'（'+group.length+'件）',area);
         const wrap=el('div','',area);wrap.className='daily-table-wrap';const table=el('table','',wrap);
         const head=el('tr','',el('thead','',table));for(const text of ['商品','次の作業','対応日',''])el('th',text,head).scope='col';
         const body=el('tbody','',table);
         for(const x of group){const tr=el('tr','',body),product=el('td','',tr);el('strong',x.r.c.code,product);const title=el('span',x.r.c.title,product);title.className='daily-product-title';title.title=x.r.c.title;
-          const task=el('td','',tr);el('span',x.task,task);if(x.j.stage==='active'&&!x.expired&&!x.j.announced)el('small','終了処理 '+short(x.end),task);if(x.j.stage==='active'&&x.j.announced)el('small','前日告知済み',task);
+          const task=el('td','',tr);el('span',x.task,task);if(x.replace)el('small','終了処理 '+short(x.end),task);
           el('td',x.date===today?'今日':short(x.date),tr).className='daily-date';const controls=el('td','',tr);const b=button(due?'作業を開く':'詳細',async()=>await openNormal(x.j.id),controls);b.setAttribute('aria-label',x.r.c.code+' '+(due?'作業を開く':'詳細'));}
       }
     }
@@ -182,7 +182,7 @@
     button('実施済みを保存して次へ', async () => {const latest=D.proposal(c,getContext());if(latest.blocked)throw Error(latest.blocked);const d = { price: Number(amount.value), endDate: end.value, round: latest.round || 0 };const pending = rows().filter(pendingRow),i = pending.findIndex((x) => x.key === r.key);await save(D.finish(state, key, d));await syncCompleted();await window.RY132OwnerWork.refresh();reviewKey = null;active = pending[i + 1] || pending.find((x) => x.key !== r.key) || null;render();status.textContent = syncError || c.code + ' を実施済みに保存し、終了予定を通常作業へ登録しました。';section.scrollIntoView({ block: 'start' });}, box).className = 'daily-finish';
     const preview = el('details', '', box);el('summary', 'コメントを見る', preview);el('pre', text, preview).style.cssText = 'white-space:pre-wrap;font:inherit;overflow-wrap:anywhere';
     el('p', '実施前に、現在価格・過去のセール回数・商談の有無を商品ページと通常作業で確認してください。コメントは上の価格へ変更した後に投稿します。', box).className = 'daily-note';
-    el('small', '実施済みを保存すると、終了前日の告知と、終了後の価格復帰・コメント削除が通常作業に登録されます。', box);
+    el('small', 'コメントは開始時の1回だけです。終了後の元値戻しとコメント削除は通常作業に表示されます。', box);
   }
   const style = el('style', '', document.head);style.textContent = '.layout[hidden]{display:none!important}#owner-daily h2{margin:0;font-size:23px}#owner-daily h3{margin:12px 0}#owner-daily .daily-tabs{display:flex;gap:8px;flex-wrap:wrap}#owner-daily .daily-tabs button{flex:1;min-width:170px;text-align:left;background:#30445b}#owner-daily .daily-tabs button[aria-pressed=true]{border:2px solid #f2c879}#owner-daily .daily-card{border-top:1px solid #526174;margin-top:14px;padding-top:8px}#owner-daily .daily-link{display:inline-block;padding:9px 13px;margin:6px 8px 6px 0;background:#123b2c;color:#fff;border:1px solid #648b75;border-radius:6px;text-decoration:none}#owner-daily .daily-fields{display:flex;flex-wrap:wrap;align-items:end;gap:8px}#owner-daily input{display:block;box-sizing:border-box;width:190px;background:#fff;color:#111}#owner-daily .daily-note{color:#ffd48c;font-size:14px}#owner-daily .daily-actions button{display:inline-block;background:#21844c}#owner-daily details{margin:10px 0}#owner-daily .daily-flash{animation:daily-copy .5s ease-out}@keyframes daily-copy{0%{box-shadow:0 0 0 4px #b9f6c9;background:#55bc7d}100%{box-shadow:0 0 0 0 transparent}}';
   style.textContent += '#owner-daily .daily-workspace{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;align-items:start}#owner-daily .daily-tabs{display:flex;flex-direction:column;flex-wrap:nowrap;max-height:72vh;overflow:auto;padding:16px;background:#172535;border-radius:12px}#owner-daily .daily-tabs button{flex:none;width:100%;min-width:0;margin:0 0 6px;box-sizing:border-box}#owner-daily .daily-tabs strong,#owner-daily .daily-tabs span,#owner-daily .daily-tabs small{display:block}#owner-daily .daily-tabs span{font-size:14px;margin:5px 0}#owner-daily .daily-tabs small{font-size:12px}#owner-daily .daily-tabs button[aria-pressed=true]{background:#197287;border-color:#87e8ff}#owner-daily .daily-card{border:0;margin:0;padding:20px;min-width:0;background:#172535;border-radius:12px}#owner-daily .daily-finish{background:#21844c;font-size:18px;font-weight:bold;margin:10px 0}#owner-daily .daily-fields input{max-width:100%}@media(max-width:760px){#owner-daily .daily-workspace{grid-template-columns:1fr}#owner-daily .daily-tabs{max-height:220px}}';
